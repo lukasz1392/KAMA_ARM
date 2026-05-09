@@ -24,7 +24,6 @@
 #include "driverlib/pin_map.h"
 #include "driverlib/ssi.h"
 #include "driverlib/sysctl.h"
-#include "drivers/rtos_hw_drivers.h"
 #include "utils/uartstdio.h"
 
 /* ----------------------- MODBUS RELATED -----------------------------*/
@@ -38,29 +37,32 @@
 #include "modbus.h"
 #include "mb_types.h"
 #include "mb_vars.h"
-#include "modbus/port.h"
+#include "port.h"
 
 
 #include "kama.h"
-#include "kama_types.h"
+//#include "kama_types.h"
+#include "data_model.h"
 #include "sensor_params.h"
 #include "sensor_timer.h"
-/* ----------------------- Defines ------------------------------------------*/
-#define REG_INPUT_START   1000
-#define REG_INPUT_NREGS   4
-#define REG_HOLDING_START 1000
-#define REG_HOLDING_NREGS 130
+
+
 
 /* ----------------------- Static variables ---------------------------------*/
-static USHORT   usRegInputStart = REG_INPUT_START;
-static USHORT   usRegInputBuf[REG_INPUT_NREGS];
-static USHORT   usRegHoldingStart = REG_HOLDING_START;
-static USHORT   usRegHoldingBuf[REG_HOLDING_NREGS];
+uint64_t agg_flow_q8;
+uint32_t level1_q8;
+uint32_t level2_q8;
+uint32_t flow_rate_q8;
+uint32_t flow_speed_q8;
+uint32_t sensor_temp_q8;
+uint8_t service_date[10];//servide date without NULL character,  format: %02u/%02u/20%02u
 
+uint16_t ModbusVarAddress[NUM_OF_MB_VARS];
 
-extern raw_sensor_data_t raw_sensor_data[NUM_OF_MB_SENSOR];
-//extern sensor_data_t sensor_data[NUM_OF_MB_SENSOR];
-//extern SemaphoreHandle_t SensorSemaphoreHandle[NUM_OF_MB_SENSOR];
+USHORT   usRegInputStart = REG_INPUT_START;
+USHORT   usRegInputBuf[REG_INPUT_NREGS];
+USHORT   usRegHoldingStart = REG_HOLDING_START;
+USHORT   usRegHoldingBuf[REG_HOLDING_NREGS];
 
 
 void vModbusTask( void )
@@ -75,66 +77,77 @@ void vModbusTask( void )
      *  - No parameter passed to the task
      *  - The priority assigned to the task.
      *  - The task handle is NULL */
+
+    xDataProcessingQueue = xQueueCreate( NUM_OF_SENSOR, sizeof( uint8_t ) );
+
     xTaskCreate( prvModbus,
                  "ModbusTask",
                  configMINIMAL_STACK_SIZE,
                  NULL,
                  tskIDLE_PRIORITY + MODBUS,
-                 NULL );
+                 &xModbusTask );
+
 }
 
 
 
 /*-----------------------------------------------------------*/
 
-static void prvModbus( void *pvParameters )
+void prvModbus( void *pvParameters )
 {
     uint8_t ind;
     eMBErrorCode    eStatus[NUM_OF_MB_CH];
-    static uint8_t bytes_to_read[NUM_OF_MB_SENSOR];
-    uint8_t data_update[NUM_OF_MB_SENSOR];
-    BaseType_t xStatus;
-    bytes_to_read[0] = sensor_cfg[0].bytes_to_read;
-    bytes_to_read[1] = sensor_cfg[1].bytes_to_read;
-    bytes_to_read[2] = sensor_cfg[2].bytes_to_read;
+    static uint8_t bytes_to_read[NUM_OF_SENSOR];
+    uint8_t sensor_update[NUM_OF_SENSOR];
+    bytes_to_read[0] = system_conf.sensor_cfg[0].bytes_to_read;
+    bytes_to_read[1] = system_conf.sensor_cfg[1].bytes_to_read;
+    bytes_to_read[2] = system_conf.sensor_cfg[2].bytes_to_read;
 
-//    for(ind=0;ind<NUM_OF_MB_SENSOR;ind++)
-//    {
-//        SensorSemaphoreHandle[ind] = xSemaphoreCreateBinary();
-//    }
-
-    xDataProcessingQueue = xQueueCreate( NUM_OF_MB_SENSOR, sizeof( uint8_t ) );
-
-    eMBInit(MB_RTU, 0x0A, 38400, 0, eStatus);
-
-    if(sensor_cfg[0].sensor_en)
+    for(ind=0;ind<NUM_OF_MB_VARS;ind++)
     {
-        eStatus[0] = eMBEnable(0);
+        if(ind==0)
+        {
+            ModbusVarAddress[ind] = 0;
+        }
+        else
+        {
+            ModbusVarAddress[ind] = ModbusVarAddress[ind-1]+system_conf.modbus_var_len[ind-1];
+        }
     }
-    if(sensor_cfg[1].sensor_en)
+
+    eMBInit(MB_RTU, system_conf.modbus_ID, system_conf.modbus_baud_rate, 0, eStatus);
+
+    if(eStatus[SLAVE] == MB_ENOERR)
     {
-        eStatus[1] = eMBEnable(1);
+        eStatus[0] = eMBEnable(SLAVE);//SLAVE modbus channel is always running
+    }
+    for(ind=0;ind<NUM_OF_SENSOR;ind++)
+    {
+        if((eStatus[ind+1] == MB_ENOERR) && (system_conf.sensor_cfg[ind].sensor_en && (system_conf.sensor_cfg[ind].sensor_type == RS485)))
+        {
+            eStatus[ind+1] = eMBEnable(ind+1);
+        }
     }
 
     for(;;)
     {
-        memset(data_update, 0, sizeof(data_update));//set to zero data update indication
-        /* raw_sensor_data is accessed by data prcessing task. There is no need to protect variable because data processing
+        memset(sensor_update, 0, sizeof(sensor_update));//set to zero data update indication
+        /*
+         * raw_sensor_data is accessed by data processing task. There is no need to protect variable because data processing
          * task is higher priority and is blocking on the xDataProcessingQueue
-         *  */
-        eMBPoll(raw_sensor_data, (uint8_t)(sizeof(raw_sensor_data[0])), bytes_to_read, data_update);
-        for(ind=0;ind<NUM_OF_MB_SENSOR;ind++)
+         */
+        eMBPoll((UCHAR*)raw_sensor_data, sizeof(raw_sensor_data[0]), bytes_to_read, sensor_update);
+        for(ind=0;ind<NUM_OF_SENSOR;ind++)
         {
             /* Avoid sending to queue if new data hasn't arrived yet */
-            if(data_update[ind])
+            if(sensor_update[ind])
             {
-                xStatus = xQueueSendToBack( xDataProcessingQueue, &ind, 0 );
+                xQueueSendToBack( xDataProcessingQueue, &ind, 0 );
+                sensor_update[ind] = 0;
             }
         }
 
-        /* Here we simply count the number of poll cycles. */
-        usRegInputBuf[0]++;
-        vTaskDelay(pdMS_TO_TICKS(50));
+        vTaskDelay(pdMS_TO_TICKS(5));
     }
 }
 
@@ -152,6 +165,7 @@ eMBRegInputCB( UCHAR * pucRegBuffer, USHORT usAddress, USHORT usNRegs )
 {
     eMBErrorCode    eStatus = MB_ENOERR;
     int             iRegIndex;
+    usAddress += REG_INPUT_START;
 
     if( ( usAddress >= REG_INPUT_START )
         && ( usAddress + usNRegs <= REG_INPUT_START + REG_INPUT_NREGS ) )
@@ -171,6 +185,52 @@ eMBRegInputCB( UCHAR * pucRegBuffer, USHORT usAddress, USHORT usNRegs )
     }
 
     return eStatus;
+}
+
+void ModbusFillInputReg(void)
+{
+    uint8_t iRegIndex, iVarIndex;
+    uint16_t *UpdateVars[NUM_OF_MB_VARS];
+
+    if(xSemaphoreTake( xSystemStateMutex, pdMS_TO_TICKS(5)))
+    {
+
+        agg_flow_q8 = (uint64_t)(system_status.aggregate_flow_q8);
+        UpdateVars[0] = (uint16_t *)&agg_flow_q8;
+
+        level1_q8 = (uint32_t)(system_status.sensor1_level*256.0);
+        UpdateVars[1] = (uint16_t *)&level1_q8;
+
+        level2_q8 = (uint32_t)(system_status.sensor2_level*256.0);
+        UpdateVars[2] = (uint16_t *)&level2_q8;
+
+        flow_rate_q8 = (uint32_t)(system_status.flow_speed*256.0);
+        UpdateVars[3] = (uint16_t *)&flow_rate_q8;
+
+        flow_speed_q8 = (uint32_t)(system_status.flow_rate*256.0);
+        UpdateVars[4] = (uint16_t *)&flow_speed_q8;
+
+        sensor_temp_q8 = (uint32_t)(system_status.sensor1_temperature*256.0);
+        UpdateVars[5] = (uint16_t *)&sensor_temp_q8;
+
+        memcpy(service_date, (system_status.service_date), sizeof(service_date));
+        UpdateVars[6] = (uint16_t *)&service_date;
+
+        xSemaphoreGive( xSystemStateMutex );//system variables were already copied
+
+        // Populate values in the modbus registers
+        for(iVarIndex=0;iVarIndex<NUM_OF_MB_VARS;iVarIndex++)
+        {
+            for(iRegIndex=0;iRegIndex<system_conf.modbus_var_len[iVarIndex];iRegIndex++)
+            {
+                // Use big-endian order for modbus data registers
+                usRegInputBuf[ModbusVarAddress[iVarIndex]+system_conf.modbus_var_len[iVarIndex]-1-iRegIndex] = *(UpdateVars[iVarIndex]+iRegIndex);
+            }
+        }
+
+    }
+
+    return;
 }
 
 eMBErrorCode

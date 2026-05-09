@@ -55,16 +55,20 @@ extern "C"
 //*****************************************************************************
 extern int CMD_help (int argc, char **argv);
 extern int CMD_hib (int argc, char **argv);
-extern int CMD_set_IP(int argc, char **argv);
 extern int CMD_set_date (int argc, char **argv);
 extern int CMD_time12(int argc, char **argv);
 extern int CMD_time24(int argc, char **argv);
 extern int CMD_cls(int argc, char **argv);
-extern int CMD_get_date();
-extern int CMD_get_MAC_IP();
-extern int CMD_get_SSID(int argc, char **argv);
-extern int CMD_set_SSID(int argc, char **argv);
-extern int CMD_set_pass(int argc, char **argv);
+extern int CMD_get_date(int argc, char **argv);
+extern int CMD_set_service_date(int argc, char **argv);
+extern int CMD_get_service_date(int argc, char **argv);
+extern int CMD_get_model(int argc, char **argv);
+extern int CMD_get_variable(int argc, char **argv);
+extern int CMD_get_config(int argc, char **argv);
+extern int CMD_get_kama(int argc, char **argv);
+extern int CMD_set_config(int argc, char **argv);
+extern int CMD_set_kama_ch(int argc, char **argv);
+extern int CMD_rst(int argc, char **argv);
 extern int CMD_get_system_status(int argc, char **argv);
 extern int CMD_get_alarm_status(int argc, char **argv);
 extern int CMD_get_flow_EEPROM(int argc, char **argv);

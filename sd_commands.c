@@ -19,7 +19,6 @@
 #include "utils/ustdlib.h"
 #include "fatfs/src/ff.h"
 #include "fatfs/src/diskio.h"
-#include "drivers/pinout.h"
 
 #include "inc/hw_gpio.h"
 #include "inc/hw_memmap.h"
@@ -28,15 +27,13 @@
 #include "driverlib/pin_map.h"
 #include "driverlib/rom.h"
 #include "driverlib/rom_map.h"
-#include "drivers/pinout.h"
 #include "driverlib/watchdog.h"
 
 #include "fatfs/src/ff.h"
 #include "fatfs/src/diskio.h"
 
-#include "kama_types.h"
+#include "user_led.h"
 
-extern system_status_t system_status;
 volatile unsigned buf_ind=0;//896 works fine
 
 void SendBuffToClient(short);
@@ -50,7 +47,6 @@ DIR g_sDirObject;
 FILINFO g_sFileInfo;
 FIL g_sFileObject;
 char g_FileName[25];
-char LogFileName[] = {"LogFileKamaSM04"};
 unsigned int bw;
 #define PATH_BUF_SIZE   80
 
@@ -72,9 +68,7 @@ char g_pcTmpBuf[PATH_BUF_SIZE];
 
 char g_pcCwdBuf[PATH_BUF_SIZE] = "/";
 
-unsigned int SDRAM_data_chunk=15840;//63360
 char header[2];//Header of the file saved in the FAT file format.
-//unsigned char SdTempBuf[15840];//[63360]
 bool DateTimeDisplayGet(char *, uint32_t);
 void power_off(void);
 
@@ -132,31 +126,12 @@ int intToStr(int x, char str[], int d)
   return i;
 }
 
-//FRESULT open_append (
-//    FIL* fp,            /* [OUT] File object to create */
-//    const char* path    /* [IN]  File name to be opened */
-//)
-//{
-//    FRESULT fr;
-//
-//    /* Opens an existing file. If not exist, creates a new file. */
-//    fr = f_open(fp, path, FA_WRITE | FA_OPEN_ALWAYS);
-//    if (fr == FR_OK) {
-//        /* Seek to end of the file to append data */
-//        fr = f_lseek(fp, f_size(fp));
-//        if (fr != FR_OK)
-//            f_close(fp);
-//    }
-//    return fr;
-//}
 //*****************************************************************************
 //
 // This function implements the "wr" command
 //
 //*****************************************************************************
-int
-//Cmd_wr(int argc, char *argv, unsigned short *rdata2, unsigned int num_of_bytes)
-Cmd_wr(int argc, char *argv, unsigned char *rdata2, unsigned int num_of_bytes)
+bool Cmd_wr(int argc, char *argv,char *data, unsigned int num_of_bytes)
 {
     FRESULT iFResult;
     //
@@ -167,8 +142,8 @@ Cmd_wr(int argc, char *argv, unsigned char *rdata2, unsigned int num_of_bytes)
     //
     if(strlen(g_pcCwdBuf) + strlen(argv) + 1 + 1 > sizeof(g_pcTmpBuf))
     {
-        UARTprintf("Resulting path name is too long\n");
-        return(0);
+//        UARTprintf("Resulting path name is too long\n");
+        return false;
     }
     //
     // Copy the current path to the temporary buffer so it can be manipulated.
@@ -188,22 +163,21 @@ Cmd_wr(int argc, char *argv, unsigned char *rdata2, unsigned int num_of_bytes)
     //
     strcat(g_pcTmpBuf, argv);
 
-//    iFResult  = f_write(&g_sFileObject, &SD_buff_str[0], (j*30), &bw);    /* Write data to the file */
-    iFResult  = f_write(&g_sFileObject, (void *)rdata2, num_of_bytes, &bw);    /* Write data to the file */
+    iFResult  = f_write(&g_sFileObject, (void *)data, num_of_bytes, &bw);    /* Write data to the file */
 
     if(iFResult != FR_OK)
     {
-        UARTprintf(" SD card error \n>");
-        return((int)iFResult);
+//        UARTprintf(" SD card error \n>");
+        return false;
     }
     iFResult = f_sync(&g_sFileObject);
     if(iFResult != FR_OK)
     {
-        UARTprintf(" SD card error \n>");
-        return((int)iFResult);
+//        UARTprintf(" SD card error \n>");
+        return false;
     }
     //
-    return(0);
+    return true;
 }
 
 //*****************************************************************************
@@ -211,8 +185,7 @@ Cmd_wr(int argc, char *argv, unsigned char *rdata2, unsigned int num_of_bytes)
 // This function implements the initialization of file in FAT file system
 //
 //*****************************************************************************
-int
-Cmd_wr_header(int argc, char *argv)
+bool Cmd_wr_header(int argc, char *argv)
 {
     //
     // First, check to make sure that the current path (CWD), plus the file
@@ -222,8 +195,8 @@ Cmd_wr_header(int argc, char *argv)
     //
     if(strlen(g_pcCwdBuf) + strlen(argv) + 1 + 1 > sizeof(g_pcTmpBuf))
     {
-        UARTprintf("Resulting path name is too long\n");
-        return(0);
+//        UARTprintf("Resulting path name is too long\n");
+        return false;
     }
 
     //
@@ -250,10 +223,14 @@ Cmd_wr_header(int argc, char *argv)
         strcpy(header,"@");
         /* open/create a text file */
         iFResult = f_open(&g_sFileObject,  g_pcTmpBuf, FA_WRITE | FA_OPEN_ALWAYS);
+        if (iFResult == FR_OK) {
+            /* To append data, you need to seek to the end of the file manually: */
+            f_lseek(&g_sFileObject, f_size(&g_sFileObject));
+        }
         if(iFResult != FR_OK)
         {
-            UARTprintf(" SD card error \n>");
-            return((int)iFResult);
+//            UARTprintf(" SD card error \n>");
+            return false;
         }
     }
     else
@@ -261,82 +238,63 @@ Cmd_wr_header(int argc, char *argv)
         strcpy(header,"@");
         iFResult  = f_lseek(&g_sFileObject, f_size(&g_sFileObject));
     }
-//    iFResult  = f_write(&g_sFileObject, &header[0], 1, &bw);    /* Write data to the file */
-//    if(iFResult != FR_OK)
-//    {
-//        UARTprintf(" SD card error \n>");
-//        return((int)iFResult);
-//    }
+
     iFResult = f_sync(&g_sFileObject);
     if(iFResult != FR_OK)
     {
-        UARTprintf(" SD card error \n>");
-        return((int)iFResult);
+//        UARTprintf(" SD card error \n>");
+        return false;
     }
 
-    return(0);
+    return true;
 }
 
+/*!
+    \brief This function checks file exists in the FAT.
 
-//void GpioInit(void)//Just for testing
-//{
-////GPIOPinTypeGPIOOutput(GPIO_PORTJ_BASE, GPIO_PIN_1|GPIO_PIN_0);
-//    GPIOPinTypeGPIOOutput(DEBUG_base, DEBUG_pin1);
-//    GPIOPinTypeGPIOOutput(DEBUG_base, DEBUG_pin2);
-//}
-//
-//*****************************************************************************
-//
-// This is the handler for sending. If flag is MEAS_READ_FLAG than send directly
-// from SDRAM, omit saving to SD card. If flag is MEAS_FLAG than save file to SD
-// card without sending to the client.
-//
-//*****************************************************************************
-void send_data(unsigned char flag)
+    \param      File name.
+
+    \return     true if exists, false if is does not
+*/
+bool ValidateFile(char *Name)
 {
-//    if(flag == MEAS_FLAG || flag == AUTOMATIC_MEAS_FLAG)
-//    {
-//        FRESULT iFResult;
-//        iFResult  = f_write(&g_sFileObject, "CH:", 3, &bw);    /* Write data to the file */
-//        iFResult  = f_write(&g_sFileObject, (void*)Channels, 4, &bw);    /* Write data to the file */
-//        iFResult  = f_write(&g_sFileObject, "FREQ:", 5, &bw);    /* Write data to the file */
-//        iFResult  = f_write(&g_sFileObject, (void*)&FrequencyIndex, 1, &bw);    /* Write data to the file */
-//
-//        //
-//        // Save on the SD card one array of rdata2
-//        //
-//        static int res, count;
-//        int num_of_writes;
-//    //    int num_of_writes2;
-//        send_sign=0;
-//    //    num_of_writes2=(g_pui16EPISdram-g_pui16EPISdram2);
-//        num_of_writes=(int)((g_pui16EPISdram-g_pui16EPISdram2)/SDRAM_data_chunk*2);
-//
-//        for(count=0;count<num_of_writes;count++)
-//        {
-//    //        memcpy((void*)SdTempBuf,(void*)(g_pui16EPISdram2+SDRAM_data_chunk*count/2),SDRAM_data_chunk);
-//            res=Cmd_wr(0,g_FileName,(unsigned char*)(g_pui16EPISdram2+SDRAM_data_chunk*count/2),SDRAM_data_chunk);
-//    //        res=Cmd_wr(0,g_FileName,SdTempBuf,SDRAM_data_chunk);
-//            if(res != FR_OK)
-//            {
-//                UARTprintf(" SD card error \n>");
-//            }
-//            #ifdef WATCHDOG
-//            WatchdogReloadSet(WATCHDOG0_BASE, g_SysClock*WatchdogTimeoutSeconds);//Reload watchdog timer
-//            #endif
-//        }
-//    //    memcpy((void*)SdTempBuf,(void*)(g_pui16EPISdram2+SDRAM_data_chunk*count/2),((g_pui16EPISdram-g_pui16EPISdram2)*2-SDRAM_data_chunk*count));
-//        res=Cmd_wr(0,g_FileName,(unsigned char*)(g_pui16EPISdram2+SDRAM_data_chunk*count/2),((g_pui16EPISdram-g_pui16EPISdram2)*2-SDRAM_data_chunk*count));//Write leftover to SD card
-//    //    res=Cmd_wr(0,g_FileName,SdTempBuf,((g_pui16EPISdram-g_pui16EPISdram2)*2-SDRAM_data_chunk*count));
-//        if(res != FR_OK)
-//        {
-//            UARTprintf(" SD card error \n>");
-//        }
-//        static int res2;
-//        res2+=1;
-//    }
-}
+//    //
+//    // First, check to make sure that the current path (CWD), plus the file
+//    // name, plus a separator and trailing null, will all fit in the temporary
+//    // buffer that will be used to hold the file name.  The file name must be
+//    // fully specified, with path, to FatFs.
+//    //
+    if(strlen(g_pcCwdBuf) + strlen(Name) + 1 + 1 > sizeof(g_pcTmpBuf))
+    {
+//        UARTprintf("Resulting path name is too long\n");
+        return(0);
+    }
 
+    //
+    // Copy the current path to the temporary buffer so it can be manipulated.
+    //
+    strcpy(g_pcTmpBuf, g_pcCwdBuf);
+
+    //
+    // If not already at the root level, then append a separator.
+    //
+    if(strcmp("/", g_pcCwdBuf))
+    {
+        strcat(g_pcTmpBuf, "/");
+    }
+    //
+    // Now append the file name to result in a fully specified file.
+    //
+    strcat(g_pcTmpBuf, Name);
+//    char NamePath[] = {"/LogFile.txt"};
+
+
+    if(f_stat((const TCHAR*)(g_pcTmpBuf),&g_sFileInfo)!=FR_OK)
+    {
+        return false;
+    }
+    return true;
+}
 
 void SdTurnOn(void)
 {
@@ -348,84 +306,62 @@ void SdTurnOff(void)
     GPIOPinWrite(SD_CARD_ENABLE_BASE, SD_CARD_ENABLE_PIN, 0);//
 }
 
-void SdMount(void)
+bool SdMount(void)
 {
     FRESULT iFResult;
     iFResult = f_mount(0, &g_sFatFs);
     if(iFResult==FR_OK)
     {
-        system_status.sd_card_mounted=1;
+        return true;;
     }
     else
     {
-        system_status.sd_card_mounted=0;
+        return false;
     }
 }
 
-void SdUnmount(void)
+bool SdUnmount(void)
 {
     FRESULT iFResult;
     iFResult = f_mount(0, NULL);//Unmount
-//    if(iFResult==FR_OK)
-//    {
-    system_status.sd_card_mounted=0;
-//    }
+    return false;
 }
 
-/*
- *
- * Create a log file with month and year appended at the end. Each month new file will be started.
- *
- */
-void SdOpenLogFile(void)
+
+bool SdCheck(void)
 {
-    char date_time_str[25];
-    DateTimeDisplayGet(date_time_str, (uint32_t)sizeof(date_time_str));//Copy a string with current date and time
-    if(*date_time_str != NULL)
+    int32_t state;
+    if(GPIOPinRead(SD_PRESENCE_PORT, SD_PRESENCE_PIN))
     {
-        char temp[9];
-        strncpy(temp,(date_time_str+2), 8);// Extract _MM_YYYY
-        temp[8] = NULL;
-        strcat(LogFileName, temp);
-        strcat(LogFileName, ".txt");
-        strcpy(g_FileName, LogFileName);
-        Cmd_wr_header(0, g_FileName);
+        return false;
     }
     else
     {
-        strcat(LogFileName, ".txt");
-        strcpy(g_FileName, LogFileName);
-        Cmd_wr_header(0, g_FileName);
+        return true;
     }
 
 }
 
-void SdCheck(void)
+bool SdOpenFile(char * Name)
 {
-//    memset(CustomFileName,48,sizeof(CustomFileName));//Erase the custom file name, set to "000..0"
-//    CustomFileName[16]=0;//End with a NULL character
-
-    FRESULT iFResult;
-    SdMount();
-    iFResult = f_open(&g_sFileObject,  "DiscTest.txt", FA_WRITE);
-    if(iFResult != FR_NO_FILE)
+    bool res;
+    strcpy(g_FileName, Name);
+    res = Cmd_wr_header(0,g_FileName);
+    if(!res)
     {
-        UARTprintf(" SD card not recognized \n>");
-        SdUnmount();
-        return;
+//        UARTprintf(" SD card error \n>");
     }
-    else
-    {
-        UARTprintf(" SD card mounted \n>");
-    }
-
-//    iFResult = f_close(&g_sFileObject);
-//    bool NameRes;
-//    NameRes=DateTimeDisplayGet(g_FileName,
-//                                     sizeof(g_FileName));   /* This call verifies if the time and date were set by the user. */
+    return res;
 }
 
-void SdClose(void)
+bool SdWrite(char* data, uint8_t len)
+{
+    bool res;
+    res=Cmd_wr(0,g_FileName, data, len);
+    return res;
+}
+
+bool SdClose(void)
 {
     //
     // SD card SPI bus.
@@ -433,12 +369,18 @@ void SdClose(void)
 //    Cmd_wr_header(1,g_FileName);
     FRESULT iFResult;
     iFResult = f_close(&g_sFileObject);
-    if(iFResult == FR_OK)
-        UARTprintf(" File saved on SD card \n>");
-    else
-        UARTprintf(" File failed to save on SD card \n>");
+//    if(iFResult == FR_OK)
+//        UARTprintf(" File saved on SD card \n>");
+//    else
+//        UARTprintf(" File failed to save on SD card \n>");
     SdUnmount();
     power_off();//Power off the SPI bus
+    if(iFResult == FR_OK)
+//        UARTprintf(" File saved on SD card \n>");
+        return true;
+    else
+//        UARTprintf(" File failed to save on SD card \n>");
+        return false;
 }
 
 //short CopyExistingNames2Buff(unsigned char *BufZero)
@@ -594,35 +536,6 @@ void SdClose(void)
 //    return DeletedCount;
 //}
 
-///*!
-//    \brief This function checks the filename specified in the TFTP header. First two bytes designate the opcode.
-//
-//    \param      Pointer to the TFTP header containing opcode, file name, transfer type.
-//
-//    \return     signed long, returns 0 if desired file doesn't exist.
-//*/
-//unsigned char ValidateFile(unsigned char *Name)
-//{
-//    char root[]="/";
-//    char *FileName;
-//    FILINFO fno;
-////    #if _USE_LFN
-////        static char lfn[_MAX_LFN + 1];
-////        fno.lfname = lfn;
-////        fno.lfsize = sizeof lfn;
-////    #endif
-//    FileName=malloc(strlen((char*)(Name))+strlen(root)+1);//Plus root character and NULL termination
-//    strcpy(FileName,root);
-//    strcpy((FileName+strlen(root)),(char *)(Name));
-//    FileName[strlen(FileName)]=0;//strcpy() doesn't copy NULL, f_stat requires NULL terminated string
-//    if(f_stat((const TCHAR*)(FileName),&fno)!=FR_OK)
-//    {
-//        free(FileName);
-//        return 0;
-//    }
-//    free(FileName);
-//    return 1;
-//}
 ///*!
 //    \brief This function checks the filename specified in the TFTP header. First two bytes designate the opcode.
 //

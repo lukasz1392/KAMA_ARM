@@ -49,9 +49,9 @@
  * See http://www.freertos.org/a00110.html.
  *----------------------------------------------------------*/
 #define configUSE_TIMERS                    1
-#define configTIMER_TASK_PRIORITY           4
-#define configTIMER_QUEUE_LENGTH            2
-#define configTIMER_TASK_STACK_DEPTH        1024
+#define configTIMER_TASK_PRIORITY           10
+#define configTIMER_QUEUE_LENGTH            8
+#define configTIMER_TASK_STACK_DEPTH        2048
 
 #define configUSE_PREEMPTION                1
 #define configUSE_IDLE_HOOK                 1
@@ -59,7 +59,9 @@
 #define configCPU_CLOCK_HZ                  ( ( unsigned long ) 120000000 )
 #define configTICK_RATE_HZ                  ( ( portTickType ) 1000 )
 #define configMINIMAL_STACK_SIZE            ( ( unsigned short ) 200 )
-#define configTOTAL_HEAP_SIZE               ( ( size_t ) ( 20240 ) )
+//#define configMINIMAL_STACK_SIZE            ( ( unsigned short ) 800 )
+//#define configTOTAL_HEAP_SIZE               ( ( size_t ) ( 20240 ) )
+#define configTOTAL_HEAP_SIZE               ( ( size_t ) ( 40480 ) )
 #define configMAX_TASK_NAME_LEN             ( 12 )
 #define configUSE_TRACE_FACILITY            1
 #define configUSE_16_BIT_TICKS              0

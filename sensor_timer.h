@@ -13,22 +13,10 @@
 #include "task.h"
 #include "semphr.h"
 #include "timers.h"
+//#include "kama_types.h"
+#include "data_model.h"
 
 void vSensorTask(void);
 void vTimerCallback(TimerHandle_t);
-void convert_sensor_results(uint16_t* raw_results, uint8_t ch);
-
-typedef enum timers_enum
-{
-    READ_MODBUS_SENSOR,
-    READ_ANALOG_SENSOR,
-    READ_INPUT_SIGNALS,
-    LED,
-    SOUND_ALARM,
-//    SENSOR_CHECK,
-    SYSTEM_CHECK,
-    NUM_OF_TIMERS
-}timers_enum_t;
-
 
 #endif /* SENSOR_TIMER_H_ */

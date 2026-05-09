@@ -8,24 +8,24 @@
 #include "FreeRTOS.h"
 #include "semphr.h"
 
-#include <stdio.h>
-#include <string.h>
-#include <time.h>
-#include "system_configuration.h"
-#include "kama_types.h"
+#include "kama.h"
 
 system_status_t system_status;
-raw_sensor_data_t raw_sensor_data[NUM_OF_MB_SENSOR];
-sensor_data_t sensor_data[NUM_OF_MB_SENSOR];
-alarm_desc_t alarm_desc = {.labels=ALARM_LABELS};
+time_struct_t log_time_struct;
+log_data_t log_data;
+log_flow_t log_flow;
+raw_sensor_data_t raw_sensor_data[NUM_OF_SENSOR];
+sensor_data_t sensor_data[NUM_OF_SENSOR];
+//alarm_desc_t alarm_desc;
 /* Define sensor parameters */
-kama_sensor_cfg_t sensor_cfg[NUM_OF_MB_SENSOR];
+//kama_sensor_cfg_t sensor_cfg[NUM_OF_SENSOR];
 /* Define filter coefficients */
-biquad_filter_data_t signal_filter[NUM_OF_MB_SENSOR];
+sensor_filter_t signal_filter[NUM_OF_SENSOR];
 /* Define sensor to RS485 channel assignment */
-modbus_sensor_assignment_t sensor_assignment;
-/* Device characteristic describing level to flow rate mapping */
-kama_characteristic_t kama_ch;
+//modbus_sensor_assignment_t sensor_assignment;
+/* MCU main system clock*/
 uint32_t g_ui32SysClock;
+/* Structure holding port and pin of RS485 RX/TX control line */
+modbus_ctrl_pin_conf_t modbus_ctrl_lines[NUM_OF_MB_CH];
 
 

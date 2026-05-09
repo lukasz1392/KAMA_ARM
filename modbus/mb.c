@@ -30,7 +30,7 @@
 /* ----------------------- System includes ----------------------------------*/
 #include "stdlib.h"
 #include "string.h"
-
+#include "kama.h"
 /* ----------------------- Platform includes --------------------------------*/
 #include "port.h"
 
@@ -65,7 +65,8 @@ sMBResponse_t sMBResponse[NUM_OF_MB_CH];
 sMBTransmit_t sMBTransmit[NUM_OF_MB_CH];
 
 extern eMBRcvState eRcvState[NUM_OF_MB_CH];
-
+extern eMBSndState eSndState[NUM_OF_MB_CH];
+extern system_conf_t system_conf;
 
 static UCHAR    ucMBAddress;
 static eMBMode  eMBCurrentMode;
@@ -106,8 +107,7 @@ static pvMBFrameClose pvMBFrameCloseCur;
 BOOL( *pxMBFrameCBByteReceived ) (  UCHAR ch  );
 BOOL( *pxMBFrameCBTransmitterEmpty ) ( UCHAR ch );
 BOOL( *pxMBPortCBTimerExpired ) ( void );
-BOOL( *pxMBPortCBMasterTimerExpired15 ) ( UCHAR ch );
-BOOL( *pxMBPortCBMasterTimerExpired35 ) ( UCHAR ch );
+BOOL( *pxMBPortCBMasterTimerExpired ) ( UCHAR ch );
 
 BOOL( *pxMBFrameCBReceiveFSMCur ) ( void );
 BOOL( *pxMBFrameCBTransmitFSMCur ) ( void );
@@ -161,7 +161,7 @@ eMBInit( eMBMode eMode, UCHAR ucSlaveAddress, ULONG ulBaudRate, UCHAR ucStopBits
     if( ( ucSlaveAddress == MB_ADDRESS_BROADCAST ) ||
         ( ucSlaveAddress < MB_ADDRESS_MIN ) || ( ucSlaveAddress > MB_ADDRESS_MAX ) )
     {
-//        eStatus = MB_EINVAL;
+        eStatus[0] = MB_EINVAL;
     }
     else
     {
@@ -180,14 +180,21 @@ eMBInit( eMBMode eMode, UCHAR ucSlaveAddress, ULONG ulBaudRate, UCHAR ucStopBits
             pxMBFrameCBByteReceived = xMBRTUReceiveFSM;
             pxMBFrameCBTransmitterEmpty = xMBRTUTransmitFSM;
             pxMBPortCBTimerExpired = xMBRTUTimerExpired;
-            pxMBPortCBMasterTimerExpired35 = xMBRTUTimerMasterT35Expired;
-            pxMBPortCBMasterTimerExpired15 = xMBRTUTimerMasterT15Expired;
+            pxMBPortCBMasterTimerExpired = xMBRTUMasterTimerExpired;
 
-            eStatus[SLAVE] = eMBRTUInit( ucMBAddress, 0, ulBaudRate, 0);
-            eStatus[MASTER1] = eMBRTUInit( ucMBAddress, 1, ulBaudRate, 0);
-//            eStatus = eMBRTUInit( ucMBAddress, ucPort, ulBaudRate, eParity, 0);
-//            eStatus = eMBRTUInit( ucMBAddress, ucPort, ulBaudRate, eParity, 0);
-//            eStatus = eMBRTUInit( ucMBAddress, ucPort, ulBaudRate, eParity, 0);
+            eStatus[SLAVE] = eMBRTUInit( ucMBAddress, SLAVE, ulBaudRate, 1);
+            if(system_conf.sensor_cfg[SNS_1].sensor_en && (system_conf.sensor_cfg[SNS_1].sensor_type == RS485))
+            {
+                eStatus[MASTER1] = eMBRTUInit( ucMBAddress, MASTER1, ulBaudRate, 1);
+            }
+            if(system_conf.sensor_cfg[SNS_2].sensor_en && (system_conf.sensor_cfg[SNS_2].sensor_type == RS485))
+            {
+                eStatus[MASTER2] = eMBRTUInit( ucMBAddress, MASTER2, ulBaudRate, 1);
+            }
+            if(system_conf.sensor_cfg[SNS_3].sensor_en && (system_conf.sensor_cfg[SNS_3].sensor_type == RS485))
+            {
+                eStatus[MASTER3] = eMBRTUInit( ucMBAddress, MASTER3, ulBaudRate, 1);
+            }
 
             break;
 #endif
@@ -214,9 +221,9 @@ eMBInit( eMBMode eMode, UCHAR ucSlaveAddress, ULONG ulBaudRate, UCHAR ucStopBits
 
         for(ch = 0; ch<NUM_OF_MB_CH; ch++)
         {
-            if( eStatus[ch] == MB_ENOERR )
+            if( eStatus[ch] == MB_ENOERR)
             {
-                if( !xMBPortEventInit( sMBEvents, ch ) )
+                if( !xMBPortEventInit( &sMBEvents[ch]) )
                 {
                     /* port dependent event module initalization failed. */
                     eStatus[ch] = MB_EPORTERR;
@@ -371,11 +378,10 @@ eMBDisable( uint8_t ch )
 }
 
 eMBErrorCode
-//eMBPoll( void )
-eMBPoll( void* data_arr, uint8_t element_size, UCHAR* bytes_to_read, UCHAR* data_update)
+eMBPoll( UCHAR* data_arr, UCHAR storage_size, UCHAR* bytes_to_read, UCHAR* sensor_update)
 {
     static UCHAR   *ucMBFrame[NUM_OF_MB_CH];//Pointer to a buffer needed for each channel in case a channel posts a receive event before other channel executes
-    static USHORT   usLength;
+    static USHORT   usLength[NUM_OF_MB_CH];
 //    static UCHAR   *ucMBFrame;
     static UCHAR    ucRcvAddress;
     static UCHAR    ucFunctionCode;
@@ -405,33 +411,36 @@ eMBPoll( void* data_arr, uint8_t element_size, UCHAR* bytes_to_read, UCHAR* data
                     break;
 
                 case EV_FRAME_RECEIVED:
-//                    eStatus = peMBFrameReceiveCur(sMBResponse[ch]);
-                    eStatus = peMBFrameReceiveCur( &ucRcvAddress, &ucMBFrame[ch], &usLength, ch );
-//                    if( eStatus == MB_ENOERR )
-//                    {
-//                        /* Check if the frame is for us. If not ignore the frame. */
-//                        if(ch==SLAVE && (( sMBResponse[ch].pucRcvAddress == ucMBAddress ) || ( sMBResponse[ch].pucRcvAddress == MB_ADDRESS_BROADCAST )) )
-//                        {
-//                            xMBPortEventPost( sMBEvents[ch], EV_EXECUTE);
-//                        }
-//                    }
+                    eStatus = peMBFrameReceiveCur( &ucRcvAddress, &ucMBFrame[ch], &usLength[ch], ch );
                     if( eStatus == MB_ENOERR )
                     {
                         /* Check if the frame is for us. If not ignore the frame. Only channel 0 is configured as slave, in other
                          * cases FRAME_RECEIVED indicates a response to the request sent my MASTER channel, thus, no need to execute a request */
                         if((( ucRcvAddress == ucMBAddress ) || ( ucRcvAddress == MB_ADDRESS_BROADCAST )) && (ch == SLAVE))
                         {
-                            ( void )xMBPortEventPost( sMBEvents[ch], EV_EXECUTE );
+                            ( void )xMBPortEventPost( &sMBEvents[ch], EV_EXECUTE );
                         }
-                        else if(( ucRcvAddress == sMBTransmit[ch].ucSlaveAddress ) && (ch != SLAVE) && sMBTransmit[ch].usAwaitingResp)
+                        else if(( ucRcvAddress == sMBTransmit[ch].ucSlaveAddress) && (ch != SLAVE) && sMBTransmit[ch].usAwaitingResp)
                         {
-                            ( void )xMBPortEventPost( sMBEvents[ch], EV_MASTER_RESPONSE );
+                            ( void )xMBPortEventPost( &sMBEvents[ch], EV_MASTER_RESPONSE );
+                            usLength[ch] = 0;
+                        }
+                        /* Make sure state machines and HW are recovered after modbus frame with wrong address have been received */
+                        else
+                        {
+                            ( void )xMBPortEventPost( &sMBEvents[ch], EV_READY );// makes sure polling state machine does not hung in here if address is wrong
+                            eRcvState[ch] = STATE_RX_IDLE;//
+                            eSndState[ch] = STATE_TX_IDLE;//
+                            vMBPortSerialEnable( TRUE, FALSE, ch);// enable receiving interrupt
+                            GPIOPinWrite(modbus_ctrl_lines[ch].port, modbus_ctrl_lines[ch].pin, 0);//THVD1500DR UART to RS-485 converter is in RX mode with control signal pulled low
+                            usLength[ch] = 0;
                         }
                     }
                     break;
 
                 case EV_EXECUTE:
-                    ucFunctionCode = sMBResponse[ch].pucFrame[MB_PDU_FUNC_OFF];
+//                    ucFunctionCode = sMBResponse[ch].pucFrame[MB_PDU_FUNC_OFF];
+                    ucFunctionCode = *(ucMBFrame[ch]+MB_PDU_FUNC_OFF);
                     eException = MB_EX_ILLEGAL_FUNCTION;
                     for( i = 0; i < MB_FUNC_HANDLERS_MAX; i++ )
                     {
@@ -443,7 +452,7 @@ eMBPoll( void* data_arr, uint8_t element_size, UCHAR* bytes_to_read, UCHAR* data
                         }
                         else if( xFuncHandlers[i].ucFunctionCode == ucFunctionCode )
                         {
-                            eException = xFuncHandlers[i].pxHandler( ucMBFrame[ch], &usLength );
+                            eException = xFuncHandlers[i].pxHandler( ucMBFrame[ch], &usLength[ch] );
                             eRcvState[ch] = STATE_RX_IDLE;//This should only happen for ch=SLAVE as EV_EXECUTE is valid for requests received y modbus SLAVE
                             break;
                         }
@@ -456,31 +465,40 @@ eMBPoll( void* data_arr, uint8_t element_size, UCHAR* bytes_to_read, UCHAR* data
                         if( eException != MB_EX_NONE )
                         {
                             /* An exception occurred. Build an error frame. */
-                            sMBResponse[ch].pusLength = 0;
-                            sMBResponse[ch].pucFrame[sMBResponse[ch].pusLength++] = ( UCHAR )( ucFunctionCode | MB_FUNC_ERROR );
-                            sMBResponse[ch].pucFrame[sMBResponse[ch].pusLength++] = eException;
+                            usLength[ch] = 0;
+                            *(ucMBFrame[ch]+usLength[ch]++) = ( UCHAR )( ucFunctionCode | MB_FUNC_ERROR );
+                            *(ucMBFrame[ch]+usLength[ch]++) = eException;
                         }
                         if( ( eMBCurrentMode == MB_ASCII ) && MB_ASCII_TIMEOUT_WAIT_BEFORE_SEND_MS )
                         {
                             vMBPortTimersDelay( MB_ASCII_TIMEOUT_WAIT_BEFORE_SEND_MS );
                         }
-                        eStatus = peMBFrameSendCur( ucMBAddress, ucMBFrame[ch], usLength, ch);
+                        eStatus = peMBFrameSendCur( ucMBAddress, ucMBFrame[ch], usLength[ch], ch);
 //                        eStatus = peMBFrameSendCur(sMBResponse[ch], ch);
                     }
-                    memset(sMBResponse[ch].ucRTUBuf, 0, sizeof(sMBResponse[ch].ucRTUBuf));
+                    ( void )xMBPortEventPost( &sMBEvents[ch], EV_READY );
+                    usLength[ch] = 0;
                     break;
+
                 case EV_MASTER_RESPONSE:
                     if(ch>SLAVE)
                     {
+                        eRcvState[ch] = STATE_RX_IDLE;//
                         sMBTransmit[ch].usAwaitingResp = FALSE;
-                        *(data_update+ch-1) = 1;//indicate that data has been updated
-                        memcpy((UCHAR*)data_arr+(ch-1)*element_size, &ucMBFrame[ch]+2, *bytes_to_read);//copy data from PDU to raw measurements array, +2 skips function code and number of data bytes in the response
+                        /*
+                         * we have already checked for address match in EV_FRAME_RECEIVED event, make sure it is correct request response.
+                         * Copy received data from modbus stack outside to the application.
+                         */
+                        if(*ucMBFrame[ch] == MB_FUNC_READ_HOLDING_REGISTER)//
+                        {
+                            *(sensor_update+ch-1) = 1;//indicate that sensor data has been updated, used to sync data processing
+                            memcpy((UCHAR*)(data_arr+(ch-1)*storage_size), ucMBFrame[ch]+MB_PDU_DATA_OFF+MB_SER_PDU_PDU_OFF, *(bytes_to_read+(ch-1)));//copy data from PDU to raw measurements array, MB_PDU_DATA_OFF+MB_SER_PDU_PDU_OFF(+2) skips function code and number of data bytes in the frame
+                        }
                     }
                     break;
 
                 case EV_FRAME_SENT:
-//                    memset(sMBRequest[ch].ucMBFrame, 0, sizeof(sMBRequest[ch].ucMBFrame));
-//                    memset(sMBRequest[ch].pucSndBufferCur, 0, sizeof(sMBRequest[ch].pucSndBufferCur));
+//                    GPIOPinWrite(modbus_ctrl_lines[ch].port, modbus_ctrl_lines[ch].pin, 0);
                     break;
 
                 case EV_SEND_MASTER_FRAME:

@@ -10,12 +10,20 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "kama_types.h"
+#include <time.h>
+//#include "kama_types.h"
+#include "data_model.h"
+//#include "system_configuration.h"
 #include "mb_types.h"
 #include <time.h>
 
-#define BLINK_PRD 200
-#define COMMAND_TIMEOUT 2000
+#ifdef NDEBUG
+    #define assertion(condition) ((void)0)
+#else
+    #define assertion(cond) if (!(cond)) { __asm(" BKPT #0 "); } // For ARM targets
+#endif
+
+//#define ALARM_LABELS {{"CURRENT_CH0"},{"CURRENT_CH1"},{"CURRENT_CH2"},{"CURRENT_CH3"},{"LOW_VIN"},{"SNS_1_ERROR"},{"SNS_2_ERROR"},{"SNS_3_ERROR"},{"REVERSE_FLOW"},{"FLOW_RATE_ALARM"},{"LEVEL_ALARM"},{"SD_ALARM"},{"INTER_MCU_COMMS_ALARM"}}
 
 #define SENDING_MONITORING_DATA 3
 #define SENDING_ALARM_FLAG 4
@@ -39,14 +47,22 @@ sizeof((((inter_MCU_msg_t *)0)->alarm_ind))+1
 #define TIME_DATE_FORMAT "YYYY:MM:DD_HH:MM:SS"
 #define COMMAND_TIMER_PRD 2000000
 
+#define CONF_DATA 0xF8004
+
+extern uint32_t g_ui32SysClock;
+extern system_conf_t system_conf;
 extern system_status_t system_status;
-extern raw_sensor_data_t raw_sensor_data[NUM_OF_MB_SENSOR];
-extern sensor_data_t sensor_data[NUM_OF_MB_SENSOR];
-extern kama_sensor_cfg_t sensor_cfg[NUM_OF_MB_SENSOR];
-extern alarm_desc_t alarm_desc;
+extern log_data_t log_data;
+extern log_flow_t log_flow;
+extern raw_sensor_data_t raw_sensor_data[NUM_OF_SENSOR];
+extern sensor_data_t sensor_data[NUM_OF_SENSOR];
+extern kama_sensor_cfg_t sensor_cfg[NUM_OF_SENSOR];
+//extern alarm_desc_t alarm_desc;
 extern modbus_sensor_assignment_t sensor_assignment;
-extern biquad_filter_data_t signal_filter[NUM_OF_MB_SENSOR];
-extern kama_sensor_cfg_t sensor_cfg[NUM_OF_MB_SENSOR];
-extern kama_characteristic_t kama_ch;
+extern sensor_filter_t signal_filter[NUM_OF_SENSOR];
+extern kama_sensor_cfg_t sensor_cfg[NUM_OF_SENSOR];
+extern kama_ch_t kama_ch;
+extern modbus_ctrl_pin_conf_t modbus_ctrl_lines[NUM_OF_MB_CH];
+extern time_struct_t log_time_struct;
 
 #endif /* KAMA_H_ */

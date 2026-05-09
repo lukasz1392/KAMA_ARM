@@ -30,18 +30,18 @@
 
 /* ----------------------- Start implementation -----------------------------*/
 BOOL
-xMBPortEventInit( sMBEvents_t * sMBEvents, uint8_t ch )
+xMBPortEventInit( sMBEvents_t * sMBEvents)
 {
 
-    sMBEvents[ch].xEventInQueue = FALSE;
+    sMBEvents->xEventInQueue = FALSE;
     return TRUE;
 }
 
 BOOL
-xMBPortEventPost( sMBEvents_t sEvent, eMBEventType eEvent )
+xMBPortEventPost( sMBEvents_t *sEvent, eMBEventType eEvent )
 {
-    sEvent.xEventInQueue = TRUE;
-    sEvent.eQueuedEvent = eEvent;
+    sEvent->xEventInQueue = TRUE;
+    sEvent->eQueuedEvent = eEvent;
     return TRUE;
 }
 

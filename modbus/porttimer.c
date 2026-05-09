@@ -26,23 +26,19 @@
 #include "mb.h"
 #include "mbport.h"
 
-//sMBTimerDelays_t sMBTimerDelays[NUM_OF_MB_CH];
-
 extern unsigned int DEBUG_base;
 
 extern unsigned int DEBUG_pin1;
 
 extern unsigned int DEBUG_pin2;
 
-void prvvMBTimerIRQHandler1_5( void );
+void prvvMBTimerIRQHandler( void );
 
-void prvvMBTimerIRQHandler3_5( void );
+void prvvMBTimerMaster1IRQHandler(void);
 
-void prvvMBTimerMasterIRQHandler( void );
+void prvvMBTimerMaster2IRQHandler(void);
 
-void prvvMBTimerMaster1IRQHandler1_5(void);
-
-void prvvMBTimerMaster1IRQHandler3_5(void);
+void prvvMBTimerMaster3IRQHandler(void);
 
 /* ----------------------- Defines ------------------------------------------*/
 /* Timer ticks are counted in multiples of 50us. Therefore 20000 ticks are
@@ -86,16 +82,12 @@ xMBPortTimersInit( ULONG timer_rld1_5, ULONG timer_rld3_5, uint8_t ch )
         // Timer for MODBUS
         //
         SysCtlPeripheralEnable(SYSCTL_PERIPH_TIMER0);
-    //        TimerConfigure(TIMER0_BASE, TIMER_CFG_PERIODIC);
+//        TimerConfigure(TIMER0_BASE, TIMER_CFG_PERIODIC);
+//        TimerConfigure(TIMER0_BASE, TIMER_CFG_SPLIT_PAIR | TIMER_CFG_B_ONE_SHOT | TIMER_CFG_A_ONE_SHOT);
         TimerConfigure(TIMER0_BASE, TIMER_CFG_ONE_SHOT);
-        TimerLoadSet(TIMER0_BASE, TIMER_A, timer_rld1_5);
-        TimerLoadSet(TIMER0_BASE, TIMER_B, timer_rld3_5);
-        TimerIntRegister(TIMER0_BASE, TIMER_A, prvvMBTimerIRQHandler1_5);    // Registering  isr
-        TimerIntRegister(TIMER0_BASE, TIMER_B, prvvMBTimerIRQHandler3_5);    // Registering  isr
+        TimerLoadSet(TIMER0_BASE, TIMER_A, timer_rld3_5);
+        TimerIntRegister(TIMER0_BASE, TIMER_A, prvvMBTimerIRQHandler);    // Registering  isr
         IntEnable(INT_TIMER0A);
-    //        TimerIntEnable(TIMER0_BASE, TIMER_TIMA_TIMEOUT);
-    //        TimerEnable(TIMER0_BASE, TIMER_A);
-
         bInitialized = TRUE;
     }
     else if(ch==MASTER1)
@@ -104,61 +96,45 @@ xMBPortTimersInit( ULONG timer_rld1_5, ULONG timer_rld3_5, uint8_t ch )
         // Timer for MODBUS
         //
         SysCtlPeripheralEnable(SYSCTL_PERIPH_TIMER1);
-//        TimerConfigure(TIMER1_BASE, TIMER_CFG_PERIODIC);
-        TimerConfigure(TIMER1_BASE, TIMER_CFG_ONE_SHOT);
-        TimerLoadSet(TIMER1_BASE, TIMER_A, timer_rld1_5);
-        TimerLoadSet(TIMER1_BASE, TIMER_B, timer_rld3_5);
-        TimerIntRegister(TIMER1_BASE, TIMER_A, prvvMBTimerMaster1IRQHandler1_5);    // Registering  isr
-        TimerIntRegister(TIMER1_BASE, TIMER_B, prvvMBTimerMaster1IRQHandler3_5);    // Registering  isr
+        TimerConfigure(TIMER1_BASE, TIMER_CFG_ONE_SHOT);//TIMER_CFG_PERIODIC);
+        TimerLoadSet(TIMER1_BASE, TIMER_A, timer_rld3_5);
+        TimerIntRegister(TIMER1_BASE, TIMER_A, prvvMBTimerMaster1IRQHandler);    // Registering  isr
         IntEnable(INT_TIMER1A);
-//        TimerIntEnable(TIMER0_BASE, TIMER_TIMA_TIMEOUT);
-//        TimerEnable(TIMER0_BASE, TIMER_A);
+
+//        TimerLoadSet(TIMER1_BASE, TIMER_A, g_ui32SysClock);
+//        TimerIntEnable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
+//        TimerEnable(TIMER1_BASE, TIMER_A);
 
         bInitialized = TRUE;
     }
-
-    return bInitialized;
-}
-
-BOOL
-xMBMasterPortTimersInit( USHORT usTim1Timeout50us )
-{
-    BOOL            bInitialized = FALSE;
-    ULONG           ulReloadValue = ( ACLK * ( ULONG )usTim1Timeout50us ) / MB_TIMER_TICKS;
-
-    if( ulReloadValue <= 1 )
+    else if(ch==MASTER2)
     {
-        ulReloadValue = 1;
-    }
-    else
-    {
-        ulReloadValue -= 1;
-    }
-
-    if( ulReloadValue < 0xFFFE )
-    {
-//        /* Timer A clock source is ACLK, Start disabled. */
-//        TACTL = TASSEL0;
-//        TACCR0 = ( USHORT ) ulReloadValue;
-//        /* Enable Timer A caputer compare interrupt. */
-//        TACCTL0 = CCIE;
-
         //
         // Timer for MODBUS
         //
-        SysCtlPeripheralEnable(SYSCTL_PERIPH_TIMER1);
-//        TimerConfigure(TIMER1_BASE, TIMER_CFG_PERIODIC);
-        TimerConfigure(TIMER1_BASE, TIMER_CFG_ONE_SHOT);
-        TimerLoadSet(TIMER1_BASE, TIMER_A, ulReloadValue);
-        TimerIntRegister(TIMER1_BASE, TIMER_A, prvvMBTimerMasterIRQHandler);    // Registering  isr
-        IntEnable(INT_TIMER1A);
-//        TimerIntEnable(TIMER0_BASE, TIMER_TIMA_TIMEOUT);
-//        TimerEnable(TIMER0_BASE, TIMER_A);
-
+        SysCtlPeripheralEnable(SYSCTL_PERIPH_TIMER2);
+        TimerConfigure(TIMER2_BASE, TIMER_CFG_ONE_SHOT);//TIMER_CFG_PERIODIC);
+        TimerLoadSet(TIMER2_BASE, TIMER_A, timer_rld3_5);
+        TimerIntRegister(TIMER2_BASE, TIMER_A, prvvMBTimerMaster2IRQHandler);    // Registering  isr
+        IntEnable(INT_TIMER2A);
         bInitialized = TRUE;
     }
+    else if(ch==MASTER3)
+    {
+        //
+        // Timer for MODBUS
+        //
+        SysCtlPeripheralEnable(SYSCTL_PERIPH_TIMER3);
+        TimerConfigure(TIMER3_BASE, TIMER_CFG_ONE_SHOT);//TIMER_CFG_PERIODIC);
+        TimerLoadSet(TIMER3_BASE, TIMER_A, timer_rld3_5);
+        TimerIntRegister(TIMER3_BASE, TIMER_A, prvvMBTimerMaster3IRQHandler);    // Registering  isr
+        IntEnable(INT_TIMER3A);
+        bInitialized = TRUE;
+    }
+
     return bInitialized;
 }
+
 
 void
 vMBPortTimersEnable( ULONG timer_rld, uint8_t ch, BOOL delay3_5)
@@ -181,47 +157,50 @@ vMBPortTimersEnable( ULONG timer_rld, uint8_t ch, BOOL delay3_5)
     }
     else if(ch == MASTER1)
     {
-        if(delay3_5)
-        {
-            TimerLoadSet(TIMER1_BASE, TIMER_B, timer_rld);
-            TimerIntEnable(TIMER1_BASE, TIMER_TIMB_TIMEOUT);
-            TimerEnable(TIMER1_BASE, TIMER_B);
-        }
-        else
-        {
-            TimerLoadSet(TIMER1_BASE, TIMER_A, timer_rld);
-            TimerIntEnable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
-            TimerEnable(TIMER1_BASE, TIMER_A);
-        }
-    }
-    return;
-}
-
-void
-vMBMasterPortTimersEnable( uint8_t ch, BOOL delay3_5)
-{
-
-    if(ch == SLAVE)
-    {
+        TimerLoadSet(TIMER1_BASE, TIMER_A, timer_rld);
         TimerIntEnable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
         TimerEnable(TIMER1_BASE, TIMER_A);
     }
-    else if(ch == MASTER1)
+    else if(ch == MASTER2)
     {
-        if(delay3_5)
-        {
-            TimerIntDisable(TIMER1_BASE, TIMER_TIMB_TIMEOUT);
-            TimerDisable(TIMER1_BASE, TIMER_B);
-        }
-        else
-        {
-            TimerIntDisable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
-            TimerDisable(TIMER1_BASE, TIMER_A);
-        }
-
+        TimerLoadSet(TIMER2_BASE, TIMER_A, timer_rld);
+        TimerIntEnable(TIMER2_BASE, TIMER_TIMA_TIMEOUT);
+        TimerEnable(TIMER2_BASE, TIMER_A);
+    }
+    else if(ch == MASTER3)
+    {
+        TimerLoadSet(TIMER3_BASE, TIMER_A, timer_rld);
+        TimerIntEnable(TIMER3_BASE, TIMER_TIMA_TIMEOUT);
+        TimerEnable(TIMER3_BASE, TIMER_A);
     }
     return;
 }
+
+//void
+//vMBMasterPortTimersEnable( uint8_t ch, BOOL delay3_5)
+//{
+//
+//    if(ch == SLAVE)
+//    {
+//        TimerIntEnable(TIMER0_BASE, TIMER_TIMA_TIMEOUT);
+//        TimerEnable(TIMER0_BASE, TIMER_A);
+//    }
+//    else if(ch == MASTER1)
+//    {
+////        if(delay3_5)
+////        {
+//            TimerIntEnable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
+//            TimerEnable(TIMER1_BASE, TIMER_A);
+////        }
+////        else
+////        {
+////            TimerIntDisable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
+////            TimerDisable(TIMER1_BASE, TIMER_A);
+////        }
+//
+//    }
+//    return;
+//}
 
 void
 vMBPortTimersDisable( uint8_t ch )
@@ -235,11 +214,27 @@ vMBPortTimersDisable( uint8_t ch )
     }
     else if(ch == MASTER1)
     {
+//        TimerIntDisable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
+//        TimerDisable(TIMER1_BASE, TIMER_A);
+
         TimerIntDisable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
         TimerDisable(TIMER1_BASE, TIMER_A);
+    }
+    else if(ch == MASTER2)
+    {
+//        TimerIntDisable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
+//        TimerDisable(TIMER1_BASE, TIMER_A);
 
-        TimerIntDisable(TIMER1_BASE, TIMER_TIMB_TIMEOUT);
-        TimerDisable(TIMER1_BASE, TIMER_B);
+        TimerIntDisable(TIMER2_BASE, TIMER_TIMA_TIMEOUT);
+        TimerDisable(TIMER2_BASE, TIMER_A);
+    }
+    else if(ch == MASTER3)
+    {
+//        TimerIntDisable(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
+//        TimerDisable(TIMER1_BASE, TIMER_A);
+
+        TimerIntDisable(TIMER3_BASE, TIMER_TIMA_TIMEOUT);
+        TimerDisable(TIMER3_BASE, TIMER_A);
     }
 
     return;
@@ -255,77 +250,55 @@ vMBPortMasterTimersDisable( void )
 
 }
 
+
 #if defined (__GNUC__)
 interrupt (TIMERA0_VECTOR) prvvMBTimerIRQHandler( void )
 #else
 //void
 //prvvMBTimerIRQHandler( void ) __interrupt[TIMERA0_VECTOR]
-void prvvMBTimerIRQHandler1_5( void )
+void prvvMBTimerIRQHandler( void )
 #endif
 {
     TimerIntClear(TIMER0_BASE, TIMER_TIMA_TIMEOUT);
 
-//    res=GPIOPinRead(GPIO_PORTJ_BASE, GPIO_PIN_0);
-//    GPIOPinWrite(GPIO_PORTJ_BASE, GPIO_PIN_0, ~res);
-//    res=GPIOPinRead(DEBUG_base, DEBUG_pin1);
-//    GPIOPinWrite(DEBUG_base, DEBUG_pin1, ~res);
     pxMBPortCBTimerExpired( );
 
 }
 
-#if defined (__GNUC__)
-interrupt (TIMERA0_VECTOR) prvvMBTimerIRQHandler( void )
-#else
-//void
-//prvvMBTimerIRQHandler( void ) __interrupt[TIMERA0_VECTOR]
-void prvvMBTimerIRQHandler3_5( void )
-#endif
-{
-    TimerIntClear(TIMER0_BASE, TIMER_TIMB_TIMEOUT);
-
-//    res=GPIOPinRead(GPIO_PORTJ_BASE, GPIO_PIN_0);
-//    GPIOPinWrite(GPIO_PORTJ_BASE, GPIO_PIN_0, ~res);
-//    res=GPIOPinRead(DEBUG_base, DEBUG_pin1);
-//    GPIOPinWrite(DEBUG_base, DEBUG_pin1, ~res);
-    pxMBPortCBTimerExpired( );
-
-}
 
 #if defined (__GNUC__)
-interrupt (TIMERA0_VECTOR) prvvMBTimerMasterIRQHandler( void )
+interrupt (TIMERA0_VECTOR) prvvMBTimerMaster1IRQHandler( void )
 #else
-//void
-//prvvMBTimerIRQHandler( void ) __interrupt[TIMERA0_VECTOR]
-void prvvMBTimerMaster1IRQHandler1_5( void )
+void prvvMBTimerMaster1IRQHandler( void )
 #endif
 {
     TimerIntClear(TIMER1_BASE, TIMER_TIMA_TIMEOUT);
 
-//    int res;
-//    res=GPIOPinRead(GPIO_PORTJ_BASE, GPIO_PIN_0);
-//    GPIOPinWrite(GPIO_PORTJ_BASE, GPIO_PIN_0, ~res);
-//    res=GPIOPinRead(DEBUG_base, DEBUG_pin1);
-//    GPIOPinWrite(DEBUG_base, DEBUG_pin1, ~res);
-    pxMBPortCBMasterTimerExpired15(MASTER1);
+    pxMBPortCBMasterTimerExpired(MASTER1);
 }
-
 
 #if defined (__GNUC__)
-interrupt (TIMERA0_VECTOR) prvvMBTimerMasterIRQHandler( void )
+interrupt (TIMERA0_VECTOR) prvvMBTimerMaster2IRQHandler( void )
 #else
-//void
-//prvvMBTimerIRQHandler( void ) __interrupt[TIMERA0_VECTOR]
-void prvvMBTimerMaster1IRQHandler3_5( void )
+void prvvMBTimerMaster2IRQHandler( void )
 #endif
 {
-    TimerIntClear(TIMER1_BASE, TIMER_TIMB_TIMEOUT);
+    TimerIntClear(TIMER2_BASE, TIMER_TIMA_TIMEOUT);
 
-//    int res;
-//    res=GPIOPinRead(GPIO_PORTJ_BASE, GPIO_PIN_0);
-//    GPIOPinWrite(GPIO_PORTJ_BASE, GPIO_PIN_0, ~res);
-//    res=GPIOPinRead(DEBUG_base, DEBUG_pin1);
-//    GPIOPinWrite(DEBUG_base, DEBUG_pin1, ~res);
-    pxMBPortCBMasterTimerExpired35(MASTER1);
+    pxMBPortCBMasterTimerExpired(MASTER2);
 }
+
+#if defined (__GNUC__)
+interrupt (TIMERA0_VECTOR) prvvMBTimerMaster3IRQHandler( void )
+#else
+void prvvMBTimerMaster3IRQHandler( void )
+#endif
+{
+    TimerIntClear(TIMER3_BASE, TIMER_TIMA_TIMEOUT);
+
+    pxMBPortCBMasterTimerExpired(MASTER3);
+}
+
+
 
 

@@ -25,78 +25,138 @@
 #include "driverlib/pin_map.h"
 #include "driverlib/ssi.h"
 #include "driverlib/sysctl.h"
-#include "drivers/rtos_hw_drivers.h"
 #include "utils/ustdlib.h"
 #include "utils/uartstdio.h"
 
 #include "kama.h"
+#include "sd_commands.h"
+#include "rtos_objects.h"
+#include "user_led.h"
+#include "sd_interface.h"
 
-#define LOG_MSG_LEN 68
-
+#define LOG_MSG_LEN 256
+#define FLOW_MSG_LEN 128 //2^64 as unsigned number requires 20 digits, one for NULL character
 extern TaskHandle_t xSdTask;
 extern SemaphoreHandle_t xSystemStateMutex, xSdMutex;
 
-void SdCheck(void);
-void SdOpenLogFile(void);
-void SdClose(void);
-void prvSdTask(void *pvParameters);
-void AssembleLogMSg(char *);
-bool DateTimeDisplayGet(char *, uint32_t);
-void ConvertAggFlowToStr(char *, uint8_t, float);
-void ConvertSnToStr(char *, uint8_t, uint16_t);
-void ConvertAlarmToStr(char *, uint8_t , bool *);
-
 extern system_status_t system_status;
-extern kama_characteristic_t kama_ch;
+extern kama_ch_t kama_ch;
 
 char LogMsg[LOG_MSG_LEN];
+char FlowMsg[FLOW_MSG_LEN];
+char LogFileName[] = {"LogFile.txt"};
+//char LogFileHeader[] = {" Time:                    SN:      Flow:                      Alarms:\n"};
+//char FlowFileName[] = {"Flow.txt"};
+//char FlowFileHeader[] = {" Time:                    SN:      Flow:                      \n"};
+char LogFileHeader[] = {" Time:                     SN:       Flow:                       Alarms:\n"};
+char FlowFileName[] = {"Flow.txt"};
+char FlowFileHeader[] = {" Time:                     SN:       Flow:                      \n"};
 
 void vSdCard(void)
 {
-    //
-    // SD card SPI bus. All definitions and initialization is done in power_on(). This below just sets the GPIO Alternate Function Select (GPIOAFSEL)
-    //
-    GPIOPinConfigure(GPIO_PE5_SSI1XDAT1);
-    GPIOPinConfigure(GPIO_PB5_SSI1CLK);
-    GPIOPinConfigure(GPIO_PE4_SSI1XDAT0);
-    GPIOPinConfigure(GPIO_PB4_SSI1FSS);
-
     xSdMutex = xSemaphoreCreateMutex();
+    xSdCardQueue = xQueueCreate( NUM_OF_SD_ACTIONS, sizeof( uint8_t ) );
 
     xTaskCreate( prvSdTask,
                  "SD",
-                 configMINIMAL_STACK_SIZE,
+//                 configMINIMAL_STACK_SIZE,
+                 800,
                  NULL,
-                 tskIDLE_PRIORITY + 2,
+                 tskIDLE_PRIORITY + 3,
                  &xSdTask );
 }
 
 
 void prvSdTask( void *pvParameters )
 {
-    unsigned long ulEventsToProcess;
-
+    uint8_t task_ind;
     for(;;)
     {
-        /* Wait to receive a notification sent directly to this task. */
-        ulEventsToProcess = ulTaskNotifyTake( pdTRUE, portMAX_DELAY );
-        if (ulEventsToProcess != 0)
+        /* An indexed version of ulTaskNotifyTake() could be used instead of Queue */
+        if(xQueueReceive( xSdCardQueue, &task_ind, pdMS_TO_TICKS(5) ))
         {
-            if(xSemaphoreTake( xSdMutex, pdMS_TO_TICKS(1000) ))//Check if SD card isn't busy
+            if(task_ind == SD_LOG)
             {
-                if(xSemaphoreTake( xSystemStateMutex, pdMS_TO_TICKS(100) ))//check is system status variables can be accessed safely
+                if(xSemaphoreTake( xSdMutex, pdMS_TO_TICKS(5) ))//Check if SD card isn't busy
                 {
-                    SdCheck();//Mount and check SD card communication
-                    if(system_status.sd_card_mounted)
-                    {
-                        SdOpenLogFile();
-                        AssembleLogMSg(LogMsg);
-                        SdClose();
-                    }
+                        system_status.sd_card_mounted = SdMount();//Mount the drive
+                        if(system_status.sd_card_mounted)
+                        {
+                            memset(LogMsg, 0, sizeof(LogMsg));
+                            bool sd_res = ValidateFile(LogFileName);// write header if it is a clean disc
+                            if(!sd_res)
+                            {
+                                strcpy(LogMsg, LogFileHeader);//
+                                sd_res = true;// set to true
+                            }
 
-                    xSemaphoreGive( xSystemStateMutex );
+                            sd_res &= SdOpenFile(LogFileName);
+                            if(sd_res)
+                            {
+//                                system_status.alarms[SD_ALARM] = false;
+                                AssembleLogMSg(&LogMsg[strlen(LogMsg)]);
+                                sd_res &= SdWrite(LogMsg, strlen(LogMsg));
+                            }
+                            sd_res &= SdClose();
+                            SdUnmount();
+
+                            if(xSemaphoreTake( xCliMutex, pdMS_TO_TICKS(250) ))//Check if another task isn't
+                            {
+                                if(sd_res)
+                                {
+                                    UARTprintf(" File saved on SD card \n>");
+                                }
+                                else
+                                {
+                                    UARTprintf(" File failed to save on SD card \n>");
+                                }
+                                xSemaphoreGive( xCliMutex );
+                            }
+                        }
+                    xSemaphoreGive( xSdMutex );
                 }
-                xSemaphoreGive( xSdMutex );
+            }
+            else if(task_ind == SD_FLOW)
+            {
+                if(xSemaphoreTake( xSdMutex, pdMS_TO_TICKS(50) ))//Check if SD card isn't busy
+                {
+                        system_status.sd_card_mounted = SdMount();//Mount the drive
+                        if(system_status.sd_card_mounted)
+                        {
+                            memset(FlowMsg, 0, sizeof(FlowMsg));
+                            bool sd_res = ValidateFile(FlowFileName);// write header if it is a clean disc
+                            if(!sd_res)
+                            {
+                                strcpy(FlowMsg, FlowFileHeader);//
+                                sd_res = true;// set to true
+                            }
+
+                            sd_res &= SdOpenFile(FlowFileName);
+                            if(sd_res)
+                            {
+//                                system_status.alarms[SD_ALARM] = false;
+                                AssembleFlowMSg(&FlowMsg[strlen(FlowMsg)]);
+                                sd_res &= SdWrite(FlowMsg, strlen(FlowMsg));
+                                system_status.led_integration_toggle = true;// enable quick toggle of the LED indicating integration to confirm saving to SD card
+                            }
+                            sd_res &= SdClose();
+                            SdUnmount();
+
+                            if(xSemaphoreTake( xCliMutex, pdMS_TO_TICKS(250) ))//Check if another task isn't
+                            {
+                                if(sd_res)
+                                {
+                                    UARTprintf(" File saved on SD card \n>");
+                                }
+                                else
+                                {
+                                    UARTprintf(" File failed to save on SD card \n>");
+                                }
+                                xSemaphoreGive( xCliMutex );
+                            }
+                        }
+                    xSemaphoreGive( xSdMutex );
+                }
             }
         }
 
@@ -106,43 +166,82 @@ void prvSdTask( void *pvParameters )
 
 void AssembleLogMSg(char *Buff)
 {
-    memset(Buff, 0, sizeof(Buff));
-    char LogMsg[] = {"Log Time:"};
-    memcpy(Buff,LogMsg,strlen(LogMsg));
-    DateTimeDisplayGet(Buff, (uint32_t)sizeof(Buff));//Copy a string with current date and time DD_MM_YYY HH:MM:SS 20
-    ConvertSnToStr(Buff+strlen(Buff), strlen(Buff), system_status.serial_number);
-    ConvertAggFlowToStr(Buff+strlen(Buff), strlen(Buff), system_status.aggregate_flow);
-    ConvertAlarmToStr(Buff+strlen(Buff), strlen(Buff), system_status.alarms);
+    char Log[] = {" Time:"};
+    memset(Log, 32, strlen(Log));// set all elements of the string to whitespace, to align with header
+    strcpy(Buff,Log);
+    char TimeDate[20] = {};
+    DateTimeDisplayGet(TimeDate, sizeof(TimeDate));
+//    memset(TimeDate, 32, sizeof(TimeDate)-1);// set all elements of the string to whitespace, to align with header
+    strcpy(Buff+strlen(Buff),TimeDate);//19
+//    DateTimeDisplayGet(Buff+strlen(Buff), (uint32_t)sizeof(Buff));//Copy a string with current date and time DD_MM_YYY HH:MM:SS 20
+    ConvertSnToStr(Buff, strlen(Buff), log_data.serial_number);
+    ConvertAggFlowToStr(Buff, strlen(Buff), log_data.aggregate_flow_q8);
+    ConvertAlarmToStr(Buff, strlen(Buff), log_data.agg_alarm);
+    strcat(Buff+strlen(Buff),"\n");
     return;
 }
 
-void ConvertSnToStr(char * Buff, uint8_t size, uint16_t SN)
+void AssembleFlowMSg(char *Buff)
 {
-    usnprintf(&Buff[size], sizeof(Buff) - size, "\n  SN:%6u\n", SN);
+    char Log[] = {" Time:"};
+    memset(Log, 32, strlen(Log));// set all elements of the string to whitespace, to align with header
+    strcpy(Buff,Log);
+    char TimeDate[20] = {};
+    DateTimeDisplayGet(TimeDate, sizeof(TimeDate));
+    strcpy(Buff+strlen(Buff),TimeDate);//19
+//    DateTimeDisplayGet(Buff+strlen(Buff), (uint32_t)sizeof(Buff));//Copy a string with current date and time DD_MM_YYY HH:MM:SS 20
+    ConvertSnToStr(Buff, strlen(Buff), log_flow.serial_number);
+    ConvertAggFlowToStr(Buff, strlen(Buff), log_flow.aggregate_flow_q8);
+    strcat(Buff+strlen(Buff),"\n");
+    return;
+}
+
+void ConvertSnToStr(char * Buff, uint8_t size, uint8_t *SN)
+{
+    char Msg[] = {"  SN:"};
+    memset(Msg, 32, strlen(Msg));// set all elements of the string to whitespace, to align with header
+    strcpy(&Buff[size], Msg);
+    size += strlen(Msg);
+    usnprintf(&Buff[size], sizeof(Buff) - size, "%6s", SN);
     return;
 }
 
 
-void ConvertAggFlowToStr(char * Buff, uint8_t size, float data)
+void ConvertAggFlowToStr(char * Buff, uint8_t size, uint64_t data)
 {
+    char Msg[] = {"  Flow:"};
+    memset(Msg, 32, strlen(Msg));// set all elements of the string to whitespace, to align with header
+    strcpy(&Buff[size], Msg);
+    size += strlen(Msg);
     /* usnprintf from ustdlib doesn't support conversion of float */
-    uint32_t integer = (uint32_t)data;
-    uint32_t decimal = (uint32_t)(1000*(data-integer));
-    usnprintf(&Buff[size], sizeof(Buff) - size, "  Agg. Flow:%012u.%03u\n", integer, decimal);
+    uint64_t integer = (uint64_t)(data>>8);// Q56.8 format is assumed
+    double residual = ((double)data/((double)(1<<8)));
+    residual -= (double)integer;
+    uint16_t decimal = (uint16_t)(1000*residual);
+    usnprintf(&Buff[size], sizeof(Buff) - size, "%17l.", integer);// maximum number 2^64 takes 20 digits in decimal representation, 3 are reserved for the decimal part
+    size = strlen(Buff);
+    usnprintf(&Buff[size], sizeof(Buff) - size, "%03u", decimal);
     return;
 }
 
-void ConvertAlarmToStr(char * Buff, uint8_t size, bool *data)
+void ConvertAlarmToStr(char * Buff, uint8_t size, uint32_t data)
 {
-    uint8_t ind;
-    char AlarmMsg[] = {"  Alarm:"};
-    char temp_str;
-    memcpy(Buff,AlarmMsg,strlen(AlarmMsg));
-    for(ind=0;ind<NUM_OF_ALARMS;ind++)
+    int8_t ind;
+    char AlarmMsg[] = {"  Alarms:"};
+    memset(AlarmMsg, 32, strlen(AlarmMsg));// set all elements of the string to whitespace, to align with header
+    char temp_str[NUM_OF_ALARMS+1] = {};// store the bit representation of the alarm array, last is NULL
+    strcpy(&Buff[size],AlarmMsg);
+    size += strlen(AlarmMsg)-1;
+    for(ind=(sizeof(data)*8-1);ind>=0;ind--)
     {
-        size = strlen(Buff);
-        temp_str = *(data+ind)+48;
-        usnprintf(&Buff[size], sizeof(Buff) - size, "   %s:%s\n", alarm_desc.labels[ind], &temp_str);
+        if(ind<NUM_OF_ALARMS)
+        {
+            uint8_t bit = (data&(1<<ind)) ? 1 : 0;
+            bit += 48;// convert a single digit number into the ASCII symbol
+            temp_str[ind] = bit;// last has to be NULL
+        }
     }
+    strcpy(&Buff[size],temp_str);
+
     return;
 }

@@ -75,7 +75,6 @@
 #include "driverlib/pin_map.h"
 #include "driverlib/ssi.h"
 #include "driverlib/sysctl.h"
-#include "drivers/rtos_hw_drivers.h"
 #include "utils/uartstdio.h"
 
 //#include "uart.h"

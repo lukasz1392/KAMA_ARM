@@ -26,6 +26,7 @@
 #include "mb.h"
 #include "mbport.h"
 #include "driverlib/uart.h"
+#include "kama.h"
 
 /* ----------------------- Defines ------------------------------------------*/
 #define U0_CHAR                 ( 0x10 )        /* Data 0:7-bits / 1:8-bits */
@@ -56,13 +57,15 @@
 BOOL ucGIEWasEnabled = FALSE;
 UCHAR ucCriticalNesting = 0x00;
 char ModbusChar;
-char DummyChar;
+char DummyChar = 8;
 BOOL DummyRes;
 
 void prvvMBSerialTXIRQHandler( void );
 void prvvMBSerialRXIRQHandler( void );
 void prvvMBMasterSerialTXIRQHandler( void );
-void prvvMBMasterSerialRXIRQHandler( void );
+void prvvMBMaster1SerialRXIRQHandler( void );
+void prvvMBMaster2SerialRXIRQHandler( void );
+void prvvMBMaster3SerialRXIRQHandler( void );
 uint32_t ui32Status;//INT status
 
 
@@ -71,65 +74,91 @@ uint32_t ui32Status;//INT status
 void
 vMBPortSerialEnable( BOOL xRxEnable, BOOL xTxEnable, uint8_t ch)
 {
-//    ENTER_CRITICAL_SECTION(  );
-////    UARTFIFODisable(UART0_BASE);//with FIFO disabled there is one-deep FIFO
-//    UARTIntRegister(UART0_BASE, prvvMBSerialRXIRQHandler);
-//    IntEnable(INT_UART0);
-//    UARTIntEnable(UART0_BASE,(UART_INT_RX | UART_INT_TX));
-////    UARTprintf("UART enabled\n");
-//
-//    EXIT_CRITICAL_SECTION(  );
     if(ch == 0)
     {
-        if(xRxEnable == TRUE)
+        if((xRxEnable == TRUE) && (xTxEnable == FALSE))
         {
             ENTER_CRITICAL_SECTION(  );
-        //    UARTFIFODisable(UART0_BASE);//with FIFO disabled there is one-deep FIFO
-            UARTIntRegister(UART0_BASE, prvvMBSerialRXIRQHandler);
-            IntEnable(INT_UART0);
-            UARTIntEnable(UART0_BASE,(UART_INT_RX | UART_INT_TX));
-        //    UARTprintf("UART enabled\n");
-
+            UARTIntEnable(UART2_BASE,(UART_INT_RT));
+//            UARTIntEnable(UART2_BASE,(UART_INT_RT | UART_INT_RX));
             EXIT_CRITICAL_SECTION(  );
         }
-        if(xTxEnable == TRUE)
+        else if((xRxEnable == FALSE) && (xTxEnable == TRUE))
         {
             ENTER_CRITICAL_SECTION(  );
-        //    UARTFIFODisable(UART0_BASE);//with FIFO disabled there is one-deep FIFO
-            UARTIntRegister(UART0_BASE, prvvMBSerialRXIRQHandler);
-            IntEnable(INT_UART0);
-            UARTIntEnable(UART0_BASE,(UART_INT_RX | UART_INT_TX));
-            DummyRes=xMBPortSerialPutByte(DummyChar, ch);
-
+            UARTIntEnable(UART2_BASE,(UART_INT_TX));
+            EXIT_CRITICAL_SECTION(  );
+        }
+        if((xRxEnable == TRUE) && (xTxEnable == TRUE))
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTIntEnable(UART2_BASE,(UART_INT_TX | UART_INT_RT));
+//            DummyRes=xMBPortSerialPutByte(DummyChar, ch);
         //    UARTprintf("UART enabled\n");
-
             EXIT_CRITICAL_SECTION(  );
         }
     }
     else if(ch == 1)
     {
-        if(xRxEnable == TRUE)
+        if((xRxEnable == TRUE) && (xTxEnable == FALSE))
         {
             ENTER_CRITICAL_SECTION(  );
-        //    UARTFIFODisable(UART0_BASE);//with FIFO disabled there is one-deep FIFO
-            UARTIntRegister(UART1_BASE, prvvMBMasterSerialRXIRQHandler);
-            IntEnable(INT_UART1);
-            UARTIntEnable(UART1_BASE,(UART_INT_RX | UART_INT_TX));
-        //    UARTprintf("UART enabled\n");
-
+            UARTIntEnable(UART3_BASE,(UART_INT_RT));
             EXIT_CRITICAL_SECTION(  );
         }
-        if(xTxEnable == TRUE)
+        else if((xRxEnable == FALSE) && (xTxEnable == TRUE))
         {
             ENTER_CRITICAL_SECTION(  );
-        //    UARTFIFODisable(UART0_BASE);//with FIFO disabled there is one-deep FIFO
-            UARTIntRegister(UART1_BASE, prvvMBMasterSerialRXIRQHandler);
-            IntEnable(INT_UART1);
-            UARTIntEnable(UART1_BASE,(UART_INT_RX | UART_INT_TX));
-            DummyRes=xMBPortSerialPutByte(DummyChar, ch);
-
-        //    UARTprintf("UART enabled\n");
-
+            UARTIntEnable(UART3_BASE,(UART_INT_TX));
+            EXIT_CRITICAL_SECTION(  );
+        }
+        if((xRxEnable == TRUE) && (xTxEnable == TRUE))
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTIntEnable(UART3_BASE,(UART_INT_TX | UART_INT_RT));
+            EXIT_CRITICAL_SECTION(  );
+        }
+    }
+    else if(ch == 2)
+    {
+        if((xRxEnable == TRUE) && (xTxEnable == FALSE))
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTIntEnable(UART4_BASE,(UART_INT_RT));
+            EXIT_CRITICAL_SECTION(  );
+        }
+        else if((xRxEnable == FALSE) && (xTxEnable == TRUE))
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTIntEnable(UART4_BASE,(UART_INT_TX));
+//            DummyRes=xMBPortSerialPutByte(DummyChar, ch);
+            EXIT_CRITICAL_SECTION(  );
+        }
+        if((xRxEnable == TRUE) && (xTxEnable == TRUE))
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTIntEnable(UART4_BASE,(UART_INT_TX | UART_INT_RT));
+            EXIT_CRITICAL_SECTION(  );
+        }
+    }
+    else if(ch == 3)
+    {
+        if((xRxEnable == TRUE) && (xTxEnable == FALSE))
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTIntEnable(UART5_BASE,(UART_INT_RT));
+            EXIT_CRITICAL_SECTION(  );
+        }
+        else if((xRxEnable == FALSE) && (xTxEnable == TRUE))
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTIntEnable(UART5_BASE,(UART_INT_TX));
+            EXIT_CRITICAL_SECTION(  );
+        }
+        if((xRxEnable == TRUE) && (xTxEnable == TRUE))
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTIntEnable(UART5_BASE,(UART_INT_TX | UART_INT_RT));
             EXIT_CRITICAL_SECTION(  );
         }
     }
@@ -144,56 +173,42 @@ xMBPortSerialInit( UCHAR ucPort, ULONG ulBaudRate, UCHAR ucDataBits, UCHAR ucSto
 //    USHORT          UxCTL = 0;
 //    USHORT          UxBR = ( USHORT ) ( SMCLK / ulBaudRate );
     ModbusChar=1;
-//    switch ( eParity )
-//    {
-//    case MB_PAR_NONE:
-//        break;
-//    case MB_PAR_ODD:
-////        UxCTL |= PENA;
-//        break;
-//    case MB_PAR_EVEN:
-////        UxCTL |= PENA | PEV;
-//        break;
-//    }
-//    switch ( ucDataBits )
-//    {
-//    case 8:
-////        UxCTL |= U0_CHAR;
-//        break;
-//    case 7:
-//        break;
-//    default:
-//        bInitialized = FALSE;
-//    }
     if( bInitialized )
     {
         if(ucPort==0)
         {
             ENTER_CRITICAL_SECTION(  );
-            UARTStdioConfig(ucPort, ulBaudRate, 120000000);
-            UARTIntDisable(UART0_BASE,(UART_INT_RX | UART_INT_TX));
-            UARTParityModeSet(UART0_BASE,UART_CONFIG_PAR_NONE);
-//            UARTStdioConfig(UART0_BASE, ulBaudRate, 120000000);
-            UARTFIFODisable(UART0_BASE);//with FIFO disabled there is one-deep FIFO
-    //        UARTFIFOLevelSet(UART0_BASE, UART_FIFO_TX1_8, UART_FIFO_RX1_8);
-
+            UARTFIFOEnable(UART2_BASE);//with FIFO disabled there is one-deep FIFO
+            UARTIntRegister(UART2_BASE, prvvMBSerialRXIRQHandler);
+            UARTTxIntModeSet(UART2_BASE, UART_TXINT_MODE_EOT);
             EXIT_CRITICAL_SECTION(  );
-
-    //        DEBUG_INIT( );
         }
         if(ucPort==1)
         {
             ENTER_CRITICAL_SECTION(  );
-            UARTStdioConfig(ucPort, ulBaudRate, 120000000);
-            UARTIntDisable(UART1_BASE,(UART_INT_RX | UART_INT_TX));
-            UARTParityModeSet(UART1_BASE,UART_CONFIG_PAR_NONE);
-//            UARTStdioConfig(UART1_BASE, ulBaudRate, 120000000);
-            UARTFIFODisable(UART1_BASE);//with FIFO disabled there is one-deep FIFO
-    //        UARTFIFOLevelSet(UART0_BASE, UART_FIFO_TX1_8, UART_FIFO_RX1_8);
-
+            UARTFIFOEnable(UART3_BASE);//with FIFO disabled there is one-deep FIFO
+            UARTIntRegister(UART3_BASE, prvvMBMaster1SerialRXIRQHandler);
+            UARTTxIntModeSet(UART3_BASE, UART_TXINT_MODE_EOT);
+            UARTEnable(UART3_BASE);
             EXIT_CRITICAL_SECTION(  );
-
-    //        DEBUG_INIT( );
+        }
+        if(ucPort==2)
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTFIFOEnable(UART4_BASE);//with FIFO disabled there is one-deep FIFO
+            UARTIntRegister(UART4_BASE, prvvMBMaster2SerialRXIRQHandler);
+            UARTTxIntModeSet(UART4_BASE, UART_TXINT_MODE_EOT);
+            UARTEnable(UART4_BASE);
+            EXIT_CRITICAL_SECTION(  );
+        }
+        if(ucPort==3)
+        {
+            ENTER_CRITICAL_SECTION(  );
+            UARTFIFOEnable(UART5_BASE);//with FIFO disabled there is one-deep FIFO
+            UARTIntRegister(UART5_BASE, prvvMBMaster3SerialRXIRQHandler);
+            UARTTxIntModeSet(UART5_BASE, UART_TXINT_MODE_EOT);
+            UARTEnable(UART5_BASE);
+            EXIT_CRITICAL_SECTION(  );
         }
     }
     ModbusChar=2;
@@ -204,13 +219,21 @@ BOOL
 xMBPortSerialPutByte( CHAR ucByte, uint8_t ch )
 {
 //    TXBUF0 = ucByte;
-    if(ch == 0)
+    if(ch == SLAVE)
     {
-        UARTCharPut(UART0_BASE,ucByte);
+        UARTCharPut(UART2_BASE,ucByte);
     }
-    else if (ch == 1)
+    else if (ch == MASTER1)
     {
-        UARTCharPut(UART1_BASE,ucByte);
+        UARTCharPut(UART3_BASE,ucByte);
+    }
+    else if (ch == MASTER2)
+    {
+        UARTCharPut(UART4_BASE,ucByte);
+    }
+    else if (ch == MASTER3)
+    {
+        UARTCharPut(UART5_BASE,ucByte);
     }
     return TRUE;
 }
@@ -219,13 +242,21 @@ BOOL
 xMBPortSerialGetByte( CHAR * pucByte, uint8_t ch )
 {
 //    *pucByte = RXBUF0;
-    if(ch == 0)
+    if(ch == SLAVE)
     {
-        *pucByte=UARTCharGet(UART0_BASE);//TODO: consider sing non-blocking API
+        *pucByte=UARTCharGet(UART2_BASE);//TODO: consider sing non-blocking API
     }
-    else if (ch == 1)
+    else if (ch == MASTER1)
     {
-        *pucByte=UARTCharGet(UART1_BASE);//TODO: consider sing non-blocking API
+        *pucByte=UARTCharGet(UART3_BASE);//TODO: consider sing non-blocking API
+    }
+    else if (ch == MASTER2)
+    {
+        *pucByte=UARTCharGet(UART4_BASE);//TODO: consider sing non-blocking API
+    }
+    else if (ch == MASTER3)
+    {
+        *pucByte=UARTCharGet(UART5_BASE);//TODO: consider sing non-blocking API
     }
     return TRUE;
 }
@@ -236,11 +267,14 @@ void prvvMBSerialRXIRQHandler( void )
     //
     // Get the interrupt status.
     //
-    ui32Status = UARTIntStatus(UART0_BASE, true);
-
-    if(ui32Status==UART_INT_RX)
+    ui32Status = UARTIntStatus(UART2_BASE, true);
+    //
+    // Clear the asserted interrupts.
+    //
+    UARTIntClear(UART2_BASE, ui32Status);
+    if(ui32Status == UART_INT_RT)
     {
-        while (UARTCharsAvail(UART0_BASE) == true )
+        while(UARTCharsAvail(UART2_BASE))
         {
         //    ModbusChar=UARTCharGet(UART0_BASE);//test
         //        int_test=xMBPortSerialGetByte(&ModbusChar);
@@ -251,26 +285,27 @@ void prvvMBSerialRXIRQHandler( void )
     {
         pxMBFrameCBTransmitterEmpty(SLAVE);
     }
-    //
-    // Clear the asserted interrupts.
-    //
-    UARTIntClear(UART0_BASE, ui32Status);
 }
 
 
-void prvvMBMasterSerialRXIRQHandler( void )
+void prvvMBMaster1SerialRXIRQHandler( void )
 {
     //
     // Get the interrupt status.
     //
-    ui32Status = UARTIntStatus(UART1_BASE, true);
-
-    if(ui32Status==UART_INT_RX)
+    ui32Status = UARTIntStatus(UART3_BASE, true);
+    //
+    // Clear the asserted interrupts.
+    //
+    UARTIntClear(UART3_BASE, ui32Status);
+//    if(ui32Status==UART_INT_FE)
+//    {
+//        UARTprintf("FE\n");
+//    }
+    if(ui32Status == UART_INT_RT)
     {
-        while (UARTCharsAvail(UART1_BASE) == true )
+        while(UARTCharsAvail(UART3_BASE))
         {
-    //    ModbusChar=UARTCharGet(UART0_BASE);//test
-    //        int_test=xMBPortSerialGetByte(&ModbusChar);
             pxMBFrameCBByteReceived(MASTER1);
         }
     }
@@ -278,10 +313,63 @@ void prvvMBMasterSerialRXIRQHandler( void )
     {
         pxMBFrameCBTransmitterEmpty(MASTER1);
     }
+
+}
+
+void prvvMBMaster2SerialRXIRQHandler( void )
+{
+    //
+    // Get the interrupt status.
+    //
+    ui32Status = UARTIntStatus(UART4_BASE, true);
     //
     // Clear the asserted interrupts.
     //
-    UARTIntClear(UART1_BASE, ui32Status);
+    UARTIntClear(UART4_BASE, ui32Status);
+//    if(ui32Status==UART_INT_FE)
+//    {
+//        UARTprintf("FE\n");
+//    }
+    if(ui32Status == UART_INT_RT)
+    {
+        while(UARTCharsAvail(UART4_BASE))
+        {
+            pxMBFrameCBByteReceived(MASTER2);
+        }
+    }
+    if(ui32Status==UART_INT_TX)
+    {
+        pxMBFrameCBTransmitterEmpty(MASTER2);
+    }
+
+}
+
+void prvvMBMaster3SerialRXIRQHandler( void )
+{
+    //
+    // Get the interrupt status.
+    //
+    ui32Status = UARTIntStatus(UART5_BASE, true);
+    //
+    // Clear the asserted interrupts.
+    //
+    UARTIntClear(UART5_BASE, ui32Status);
+//    if(ui32Status==UART_INT_FE)
+//    {
+//        UARTprintf("FE\n");
+//    }
+    if(ui32Status == UART_INT_RT)
+    {
+        while(UARTCharsAvail(UART5_BASE))
+        {
+            pxMBFrameCBByteReceived(MASTER3);
+        }
+    }
+    if(ui32Status==UART_INT_TX)
+    {
+        pxMBFrameCBTransmitterEmpty(MASTER3);
+    }
+
 }
 
 

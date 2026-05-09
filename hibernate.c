@@ -32,7 +32,6 @@
  */
 #include <stdint.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include "inc/hw_gpio.h"
@@ -54,17 +53,8 @@
 #include "utils/ustdlib.h"
 #include "utils/uartstdio.h"
 #include "utils/cmdline.h"
-#include "drivers/buttons.h"
-#include "drivers/pinout.h"
 
-/* Kernel includes. */
-#include "rtos_objects.h"
-#include "FreeRTOS.h"
-#include "task.h"
-#include "semphr.h"
-#include "queue.h"
-#include "timers.h"
-#include "rtos_objects.h"
+#include "hibernate.h"
 
 extern volatile bool hib=false;
 extern unsigned int tamp1=0,tamp2=0;
@@ -78,8 +68,7 @@ unsigned int ui32Status, ui32HibernateCount, ui32Len;
 void HibCall(void);
 void GpioInit(void);//Just for testing
 void HibActivate(void);
-void (*fp_CalendarMatchISR)(void);
-void CalendarMatchISR(void);
+
 
 //*****************************************************************************
 //
@@ -139,21 +128,21 @@ static char *g_ppcWakeSource[] =
 // Lookup table to convert numerical value of a month into text.
 //
 //*****************************************************************************
-//static char *g_ppcMonth[12] =
-//{
-//    "Jan",
-//    "Feb",
-//    "Mar",
-//    "Apr",
-//    "May",
-//    "Jun",
-//    "Jul",
-//    "Aug",
-//    "Sep",
-//    "Oct",
-//    "Nov",
-//    "Dec"
-//};
+static char *g_ppcMonth[12] =
+{
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec"
+};
 
 
 //*****************************************************************************
@@ -223,7 +212,7 @@ DateTimeGet(struct tm *sTime)
 //*****************************************************************************
 //
 // This function formats valid new date and time to be displayed on the home
-// screen in the format "MM DD, YYYY  HH : MM : SS AM/PM".  Example of this
+// screen in the format "MMM DD, YYYY  HH : MM : SS AM/PM".  Example of this
 // format is Aug 01, 2013  08:15:30 AM.  It also indicates if valid new data
 // is available or not.  If date and time is invalid, this function sets the
 // date and time to default value.
@@ -245,7 +234,6 @@ DateTimeDisplayGet(char *pcBuf, uint32_t ui32BufSize)
         // Invalid - Force set the date and time to default values and return
         // false to indicate no information to display.
         //
-        *pcBuf = NULL;
         return false;
     }
 
@@ -270,16 +258,45 @@ DateTimeDisplayGet(char *pcBuf, uint32_t ui32BufSize)
     //
     // Format the date and time into a user readable format.
     //
-    ui32Len = usnprintf(pcBuf, ui32BufSize, "%02u_%02u_20%02u ",
+//    ui32Len = usnprintf(pcBuf, ui32BufSize, "%02u/%s/20%02u_",
+//                        sTime.tm_mday, g_ppcMonth[sTime.tm_mon],
+//                        sTime.tm_year - 100);
+    ui32Len = usnprintf(pcBuf, ui32BufSize, "%02u/%02u/20%02u_",
                         sTime.tm_mday, sTime.tm_mon,
                         sTime.tm_year - 100);
     usnprintf(&pcBuf[ui32Len], ui32BufSize - ui32Len, "%02u:%02u:%02u",
               sTime.tm_hour, sTime.tm_min, sTime.tm_sec);
 
-    //
-    // Return true to indicate new information to display.
-    //
     return true;
+}
+
+//*****************************************************************************
+//
+// This function returns a buset of the full time structure to log
+//
+//*****************************************************************************
+void LogTime(time_struct_t *log_time)
+{
+    struct tm sTime;
+
+    //
+    // Get the latest date and time and check the validity.
+    //
+    if(DateTimeGet(&sTime) == false)
+    {
+        //
+        // Invalid - Force set the date and time to default values and return
+        // false to indicate no information to display.
+        //
+        return;
+    }
+//    log_time->minute = (uint8_t)sTime.tm_min;
+    log_time->hour = (uint8_t)sTime.tm_hour;
+    log_time->day = (uint8_t)sTime.tm_mday;
+    log_time->month = (uint8_t)sTime.tm_mon;
+    log_time->year = (uint8_t)sTime.tm_year;
+
+    return;
 }
 
 //*****************************************************************************
@@ -564,20 +581,81 @@ AppHibernateEnter(void)
 // calendar function that keeps track of date and time.
 //
 //*****************************************************************************
-void hib_init(uint32_t SysClk)
+void hib_init(unsigned long SysClk)
 {
-    struct tm sTime;
+    //
+    // Initialize these variables before they are used.
+    //
+    ui32Status = 0;
+    ui32HibernateCount = 0;
 
     //
     // Enable the hibernate module.
     //
     SysCtlPeripheralEnable(SYSCTL_PERIPH_HIBERNATE);
 
+
     //
-    // Initialize these variables before they are used.
+    // Check to see if Hibernation module is already active, which could mean
+    // that the processor is waking from a hibernation.
     //
-    ui32Status = 0;
-    ui32HibernateCount = 0;
+    if(HibernateIsActive())
+    {
+        //
+        // Read the status bits to see what caused the wake.  Clear the wake
+        // source so that the device can be put into hibernation again.
+        // Configure the clock TRIM register
+        //
+        ui32Status = HibernateIntStatus(0);
+        HibernateIntClear(ui32Status);
+        HibernateRTCTrimSet(0x8054);//0x8054 <-> 32852, TRIM register
+//        HibernateRTCTrimSet( 0x7FFF);// 0x7FFF, default, no TRIM
+
+        if(HWREG(HIB_TPSTAT)==8)//8 corresponds to event flag in HIBTPSTAT register
+        {
+            tamper=1;
+        }
+        hib=HibernateTamperEventsGet(1,&tamp1,&tamp2);
+        HibernateTamperEventsClear();
+
+        //
+        // Store the common part of the wake information message into a buffer.
+        // The wake source will be appended based on the status bits.
+        //
+        ui32Len = usnprintf(g_pcWakeBuf, sizeof(g_pcWakeBuf),
+                            "INFO: Wake Source: ");
+        //
+        // Wake was due to RTC match.
+        //
+        if(ui32Status & HIBERNATE_INT_RTC_MATCH_0)
+        {
+            ui32Len = usnprintf(&g_pcWakeBuf[ui32Len],
+                                sizeof(g_pcWakeBuf) - ui32Len, "%s",
+                                g_ppcWakeSource[0]);
+        }
+
+        //
+        // Wake was due to Tamper event.
+        //
+//        else if(HWREG(HIB_TPSTAT)&&0b1000)
+        else if(tamper==1)
+        {
+            ui32Len = usnprintf(&g_pcWakeBuf[ui32Len],
+                                sizeof(g_pcWakeBuf) - ui32Len, "%s",
+                                g_ppcWakeSource[1]);
+        }
+
+        //
+        // If the wake is due to any of the configured wake sources, then read
+        // the first location from the battery-backed memory, as the
+        // hibernation count.
+        //
+        if((ui32Status & (HIBERNATE_INT_PIN_WAKE | HIBERNATE_INT_RTC_MATCH_0 |
+                         HIBERNATE_INT_GPIO_WAKE | HIBERNATE_INT_RESET_WAKE)) || tamper==1)
+        {
+            HibernateDataGet(&ui32HibernateCount, 1);
+        }
+    }
 
     //
     // Configure Hibernate module clock.
@@ -600,12 +678,13 @@ void hib_init(uint32_t SysClk)
         //
         // Configure the module clock source, 3 options
         //
-        HibernateClockConfig(HIBERNATE_OSC_LOWDRIVE);//External crystal, 10pF capacitors
+//        HibernateClockConfig(HIBERNATE_OSC_LOWDRIVE);//External crystal, 10pF capacitors<-
+//        HibernateClockConfig(HIBERNATE_OSC_HIGHDRIVE);//External crystal, 20pF capacitors
 
 //        HibernateClockConfig(HIBERNATE_OSC_DISABLE);//External oscillator
 
-//        HibernateClockConfig(HIBERNATE_OSC_LFIOSC);//for internall oscillator
-//        HWREG(HIB_CTL) |= (HIB_CTL_CLK32EN)|(HIB_CTL_OSCSEL); //for internal oscillator both have to be set at the same time!!!
+        HibernateClockConfig(HIBERNATE_OSC_LFIOSC);//for internall oscillator
+        HWREG(HIB_CTL) |= (HIB_CTL_CLK32EN)|(HIB_CTL_OSCSEL); //for internal oscillator both have to be set at the same time!!!
 
         //
         // Store that this was a system restart not wake from hibernation.
@@ -617,10 +696,10 @@ void hib_init(uint32_t SysClk)
     }
 
     //
-    // Get the Hibernation module clock source
+    // Get the HIbernation module clock source
     //
     ui32Len = usnprintf(g_pcClkSrc, sizeof(g_pcClkSrc),
-                        " Hib Clock Source : ");
+                        "INFO: Hib Clock Source : ");
     //
     // Find clock source.
     //
@@ -638,8 +717,8 @@ void hib_init(uint32_t SysClk)
     }
 
 
-//    UARTprintf("%s\n>", g_pcWakeBuf);//Print wake-up source
-    UARTprintf("%s\n>", g_pcClkSrc);//Print hibernation module clock source
+    UARTprintf("%s\n", g_pcWakeBuf);//Print wake-up source
+//    UARTprintf("%s\n>", g_pcClkSrc);//Print hibernation module clock source
 
     //
     // Display the trim register conent.
@@ -659,26 +738,11 @@ void hib_init(uint32_t SysClk)
     HibernateRTCEnable();
 
     //
-    // Configure the hibernate module counter to 24-hour calendar mode and set a match interrupt everyd day at 23:59
-    //
-    HibernateCounterMode(HIBERNATE_COUNTER_24HR);
-    sTime.tm_hour = 0x17;//23
-    sTime.tm_min = 0x3B;//59
-    sTime.tm_sec = 0x0;
-    sTime.tm_mday = 0xFF;//write to 0xFF to ignore day of month and repeat match every day.
-    HibernateCalendarMatchSet(0, &sTime);//
-    HibernateCalendarMatchSet(1, &sTime);
-
-    //
-    // Register interrupt.
-    //
-    fp_CalendarMatchISR = &CalendarMatchISR;
-    HibernateIntRegister(fp_CalendarMatchISR);
-
-    //
     // Configure the hibernate module counter to 24-hour calendar mode.
     //
-    HibernateIntEnable(HIBERNATE_INT_RTC_MATCH_0);
+    HibernateCounterMode(HIBERNATE_COUNTER_24HR);
+
+
 
     //
     // If hibernation count is very large, it may be that there was already
@@ -689,43 +753,25 @@ void hib_init(uint32_t SysClk)
 
     /* Start command line at the serial port */
 //    UARTprintf("\n ------------------\n");
-    UARTprintf(" Command processor is started, type 'help' for available commands \n>");
+//    UARTprintf(" Command processor is started, type 'help' for available commands \n>");
 
     return;
 }
 
-//void hib_enter(void)
-//{
-//    //
-//    // Increment the hibernation count, and store it in the
-//    // battery-backed memory.
-//    //
-//    ui32HibernateCount++;
-//    HibernateDataSet(&ui32HibernateCount, 1);
-//
-//    //
-//    // Yes - Clear the flag.
-//    //
-//    AppHibernateEnter();
-//
-//    return;
-//}
-
-void GetDateTime(char *Buf)
+void hib_enter(void)
 {
-    bUpdate = DateTimeDisplayGet(Buf,sizeof(Buf));
+    //
+    // Increment the hibernation count, and store it in the
+    // battery-backed memory.
+    //
+    ui32HibernateCount++;
+    HibernateDataSet(&ui32HibernateCount, 1);
+
+    //
+    // Yes - Clear the flag.
+    //
+    AppHibernateEnter();
+
     return;
 }
-
-void CalendarMatchISR(void)
-{
-    BaseType_t xHigherPriorityTaskWoken;
-    HibernateIntClear(HIBERNATE_INT_RTC_MATCH_0);
-    vTaskNotifyGiveFromISR( xSdTask, &xHigherPriorityTaskWoken );// Notify the SD card to log the data
-    /* This FreeRTOS API call will handle the context switch if it is required
-     * or have no effect if that is not needed. */
-    portYIELD_FROM_ISR( xHigherPriorityTaskWoken );
-    return;
-}
-
 

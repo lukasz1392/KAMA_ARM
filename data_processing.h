@@ -16,5 +16,6 @@
 
 void vProcessingTask(void);
 void DataProcessing(TimerHandle_t);
+void convert_sensor_results(uint8_t* raw_results, uint8_t ch);
 
 #endif /* DATA_PROCESSING_H_ */

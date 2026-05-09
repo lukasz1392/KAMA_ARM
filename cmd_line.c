@@ -28,11 +28,15 @@
 //#include "driverlib/watchdog.h"
 //#include "inc/hw_memmap.h"
 #include "serial_commands.h"
-//#include "cmd_line.h"
+#include "cmd_line.h"
 
 void vCLI( void );
 int CLI_Write(unsigned char *inBuff, ...);
 static void prvCliTask( void *pvParameters );
+void prvUART_RxCallbakTask( void *pvParameters );
+void prvUART_TxCallbakTask( void *pvParameters );
+void UARTStdioRxCallback(void);
+void UARTStdioTxCallback(void);
 
 //*****************************************************************************
 //
@@ -43,13 +47,8 @@ static char g_pcInputBuf[50];
 static int32_t i32CmdStatus;
 
 /*
- * Declare a variable that is used to hold the handle of the timer
- * interrupt task.
+ * Main hook function to run UART CLI in a periodic task.
  */
-TaskHandle_t xCliTask = NULL;
-
-
-
 void cmd_pool(void)
 {
     //
@@ -103,17 +102,10 @@ void cmd_pool(void)
 }
 
 
-
-
-/*
- * Called by main() to create the hardware timer task.
- */
 /*-----------------------------------------------------------*/
-
 void vCLI( void )
 {
-    /* Create the task as described in the comments at the top of this file.
-     *
+    /*
      * The xTaskCreate parameters in order are:
      *  - The function that implements the task.
      *  - The text name for Timer 0A - for debug only as it is not used by
@@ -121,13 +113,29 @@ void vCLI( void )
      *  - The size of the stack to allocate to the task.
      *  - The parameter passed to the task - just to check the functionality.
      *  - The priority assigned to the task.
-     *  - The task handle used for the task notify. */
+     *  - The task handle used for the task notify.
+    */
+    xCliMutex = xSemaphoreCreateMutex();
     xTaskCreate( prvCliTask,
                  "CLI",
-                 configMINIMAL_STACK_SIZE,
+                 2048,
                  NULL,
                  tskIDLE_PRIORITY + CLI,
                  &xCliTask );
+
+    xTaskCreate( prvUART_RxCallbakTask,
+                 "UART_RX",
+                 configMINIMAL_STACK_SIZE,
+                 NULL,
+                 tskIDLE_PRIORITY + UARTSTDIO,
+                 &xUART_RxTask );
+
+    xTaskCreate( prvUART_TxCallbakTask,
+                 "UART_TX",
+                 configMINIMAL_STACK_SIZE,
+                 NULL,
+                 tskIDLE_PRIORITY + UARTSTDIO,
+                 &xUART_TxTask );
 }
 /*-----------------------------------------------------------*/
 
@@ -136,10 +144,6 @@ int CLI_Write(unsigned char *inBuff, ...)
     if(inBuff == NULL)
         return -1;
 
-//#ifdef _USE_CLI_
-
-//    UARTprintf((const char *)inBuff);
-
     va_list vaArgP;
 
     //
@@ -147,7 +151,6 @@ int CLI_Write(unsigned char *inBuff, ...)
     //
     va_start(vaArgP, inBuff);
 
-//    UARTvprintf(inBuff, vaArgP);
     UARTvprintf((const char *)inBuff, vaArgP);
 
     //
@@ -156,17 +159,53 @@ int CLI_Write(unsigned char *inBuff, ...)
     va_end(vaArgP);
     int ret=1;
     return (int)ret;
-//#else
-//    return 0;
-//#endif
 }
 
 static void prvCliTask( void *pvParameters )
 {
-
     for( ;; )
     {
-        cmd_pool();
-        vTaskDelay(pdMS_TO_TICKS(200));//pool the command line every 200ms
+        if(xSemaphoreTake( xCliMutex, pdMS_TO_TICKS(20) ))//Check if another task isn't
+        {
+            cmd_pool();
+            vTaskDelay(pdMS_TO_TICKS(100));//pool the command line every 100ms
+            }
+        xSemaphoreGive( xCliMutex );
+        }
+}
+
+/*
+ * This routine gets notified from UARTStdioIntHandler in uartstdio stack.
+ * This defers the interrupt processing to this task to minimize time spent within
+ * the hardware interrupt service routine.
+ */
+void prvUART_RxCallbakTask( void *pvParameters )
+{
+    unsigned long ulEventsToProcess;
+    for( ;; )
+    {
+        ulEventsToProcess = ulTaskNotifyTake( pdTRUE, portMAX_DELAY );
+        if (ulEventsToProcess != 0)
+        {
+            UARTStdioRxCallback();
+        }
+    }
+}
+
+/*
+ * This routine gets notified from UARTStdioIntHandler in uartstdio stack.
+ * This defers the interrupt processing to this task to minimize time spent within
+ * the hardware interrupt service routine.
+ */
+void prvUART_TxCallbakTask( void *pvParameters )
+{
+    unsigned long ulEventsToProcess;
+    for( ;; )
+    {
+        ulEventsToProcess = ulTaskNotifyTake( pdTRUE, portMAX_DELAY );
+        if (ulEventsToProcess != 0)
+        {
+            UARTStdioTxCallback();
+        }
     }
 }
